@@ -1,0 +1,36 @@
+import Link from "next/link";
+import { ArrowLeftIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+// Auth screens stay outside the marketing chrome so the form is the page.
+export default function AuthLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-svh flex-col">
+      <a
+        href="#main-content"
+        className="sr-only fixed left-4 top-4 z-50 rounded-md bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only"
+      >
+        Skip to content
+      </a>
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex flex-1 flex-col items-center justify-center px-6 py-12"
+      >
+        <div className="flex w-full max-w-md flex-col gap-6">
+          <Button asChild variant="ghost" className="self-start">
+            <Link href="/">
+              <ArrowLeftIcon data-icon="inline-start" className="cn-rtl-flip" />
+              Back
+            </Link>
+          </Button>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}

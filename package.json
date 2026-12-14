@@ -1,0 +1,22 @@
+{
+  "name": "ai-startup-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.5.2",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "typecheck": "turbo run typecheck",
+    "build": "node scripts/workspace.mjs build",
+    "lint": "turbo run lint",
+    "test": "node scripts/workspace.mjs test",
+    "format": "biome format --write .",
+    "format:check": "biome format ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.12",
+    "turbo": "2.10.12"
+  }
+}

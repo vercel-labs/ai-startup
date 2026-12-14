@@ -1,0 +1,3 @@
+# Copied from packages/cli by scripts/vendor.mjs.
+src/ai_startup/_vendor/
+__pycache__/

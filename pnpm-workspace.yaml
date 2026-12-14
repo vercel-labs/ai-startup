@@ -1,0 +1,21 @@
+packages:
+  - examples/*
+  - packages/*
+minimumReleaseAge: 2880
+minimumReleaseAgeStrict: true
+allowBuilds:
+  esbuild@0.18.20: true
+  esbuild@0.25.12: true
+  esbuild@0.28.2: true
+  unrs-resolver@1.12.2: true
+# Patched versions of transitive packages flagged by `pnpm audit` that no
+# direct dependency has picked up yet. Each range covers only the vulnerable,
+# same-major releases, so nothing jumps a major. Drop an entry once its
+# parents resolve the fix on their own.
+overrides:
+  # GHSA zod: memory exhaustion on oversized constrained collections (via @vercel/oidc).
+  'zod@>=4.0.0 <4.6.6': 4.6.7
+  # fast-uri host/scheme confusion advisories (via @hookform/resolvers > ajv).
+  'fast-uri@>=3.0.0 <3.1.9': 3.1.9
+  # source-map-js event-loop DoS (via postcss, build time only).
+  'source-map-js@>=1.0.0 <1.2.2': 1.2.2

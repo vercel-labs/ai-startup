@@ -1,0 +1,16 @@
+# Safety for direct CLI invocations. The supported monorepo deploy runs at the
+# workspace root so pnpm-lock.yaml and pnpm-workspace.yaml are also uploaded.
+node_modules
+.vercel
+.next
+.eve
+.output
+.workflow-data
+.turbo
+.agents
+.claude
+skills-lock.json
+*.tsbuildinfo
+next-env.d.ts
+.env*
+!.env.example

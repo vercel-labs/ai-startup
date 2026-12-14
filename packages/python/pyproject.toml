@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ai-startup"
+# Kept equal to packages/cli/package.json by scripts/vendor.mjs.
+version = "1.2.0"
+description = "Generate a deployable AI-native startup: marketing site, auth, dashboard, and an eve assistant wired to the integrations you pick."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+authors = [{ name = "William Armstrong" }]
+keywords = ["ai", "startup", "template", "generator", "nextjs", "cli"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: JavaScript",
+  "Topic :: Software Development :: Code Generators",
+]
+
+[project.urls]
+npm = "https://www.npmjs.com/package/ai-startup"
+Repository = "https://github.com/vercel-labs/ai-startup"
+
+[project.scripts]
+ai-startup = "ai_startup.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ai_startup"]
+# _vendor is gitignored (it is copied from packages/cli), and hatch skips
+# ignored files unless they are listed as artifacts.
+artifacts = ["src/ai_startup/_vendor/**"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/ai_startup", "README.md"]
+artifacts = ["src/ai_startup/_vendor/**"]

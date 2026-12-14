@@ -1,0 +1,17 @@
+# Deploy authored workspace sources and the shared lockfile, never local state.
+.git
+.vercel
+**/node_modules
+**/.vercel
+**/.next
+**/.eve
+**/.output
+**/.workflow-data
+**/.turbo
+**/.agents
+**/.claude
+**/skills-lock.json
+**/*.tsbuildinfo
+**/next-env.d.ts
+**/.env*
+!**/.env.example

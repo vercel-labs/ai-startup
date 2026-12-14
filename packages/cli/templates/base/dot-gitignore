@@ -1,0 +1,10 @@
+.vercel
+.env*
+!.env.example
+.eve/
+.output/
+.workflow-data/
+node_modules/
+.next/
+*.tsbuildinfo
+next-env.d.ts
