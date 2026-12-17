@@ -34,6 +34,7 @@ export type ToolHeaderProps = {
   className?: string;
   icon?: ReactNode;
   status?: string;
+  expandable?: boolean;
 };
 
 const getStatusBadge = (status: ToolUIPart["state"], label?: string) => {
@@ -72,25 +73,31 @@ export const ToolHeader = ({
   state,
   icon,
   status,
+  expandable = true,
   ...props
-}: ToolHeaderProps) => (
-  <CollapsibleTrigger
-    className={cn(
-      "flex w-full items-center justify-between gap-4 p-3",
-      className,
-    )}
-    {...props}
-  >
-    <div className="flex items-center gap-2">
-      {icon ?? <WrenchIcon className="size-4 text-muted-foreground" />}
-      <span className="font-medium text-sm">
-        {title ?? type.split("-").slice(1).join("-")}
-      </span>
-      {getStatusBadge(state, status)}
-    </div>
-    <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-  </CollapsibleTrigger>
-);
+}: ToolHeaderProps) => {
+  const Header = expandable ? CollapsibleTrigger : "div";
+  return (
+    <Header
+      className={cn(
+        "flex w-full items-center justify-between gap-4 p-3",
+        className,
+      )}
+      {...props}
+    >
+      <div className="flex items-center gap-2">
+        {icon ?? <WrenchIcon className="size-4 text-muted-foreground" />}
+        <span className="font-medium text-sm">
+          {title ?? type.split("-").slice(1).join("-")}
+        </span>
+        {getStatusBadge(state, status)}
+      </div>
+      {expandable && (
+        <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+      )}
+    </Header>
+  );
+};
 
 export type ToolContentProps = ComponentProps<typeof CollapsibleContent>;
 

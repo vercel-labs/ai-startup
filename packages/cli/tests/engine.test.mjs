@@ -102,6 +102,12 @@ test("an unknown integration names what is available", () => {
   }
 });
 
+test("Stripe is available for billing only", () => {
+  const catalog = JSON.parse(cli(["list", "--json"]));
+  assert.ok(catalog.features.some(({ id }) => id === "billing"));
+  assert.ok(!catalog.integrations.some(({ id }) => id === "stripe"));
+});
+
 test("--dry-run writes nothing and touches no network", () => {
   const root = workspace();
   const target = join(root, "app");
@@ -228,6 +234,9 @@ test("no integrations means no integrations page and no connection files", () =>
   const written = [...plan.files, ...plan.generated].map((file) => file.to);
   assert.ok(!written.some((path) => path.includes("dashboard/integrations")));
   assert.ok(!written.some((path) => path.startsWith("agent/connections")));
+  assert.ok(!written.includes("agent/tools/connected_apps.ts"));
+  assert.ok(written.includes("agent/schedules/tasks.ts"));
+  assert.ok(written.includes("agent/tools/schedule_dashboard.ts"));
   const output = cli([target, "--yes", "--dry-run", "--no-integrations"]);
   assert.match(output, /Integrations\s+none/);
 });
@@ -247,6 +256,10 @@ test("an empty integration catalog is still readable by the code that reads it",
     readFileSync(join(target, "package.json"), "utf8"),
   );
   assert.equal(scripts["test:billing"], undefined);
+  assert.doesNotMatch(
+    readFileSync(join(target, "agent/schedules/tasks.ts"), "utf8"),
+    /agentAdmission|lib\/billing/,
+  );
   assert.match(scripts["test:agent"], /--import tsx/);
   // `{} as const` would make the key type `never`, and every read of the
   // catalog in the base components would then fail to compile.
@@ -293,7 +306,7 @@ test("generation produces a coherent app", async () => {
     "--name",
     "acme",
     "--features",
-    "blog,analytics,bot-protection,dashboard-example,billing",
+    "blog,analytics,bot-protection,billing",
     "--integrations",
     "notion,github,google",
     "--connect-name",
@@ -315,7 +328,12 @@ test("generation produces a coherent app", async () => {
   assert.ok(manifest.dependencies.botid);
   assert.ok(manifest.dependencies["gray-matter"]);
   assert.ok(manifest.dependencies["@vercel/analytics"]);
-  assert.ok(manifest.dependencies["@tanstack/react-table"]);
+  assert.equal(manifest.dependencies["@tanstack/react-table"], undefined);
+  assert.ok(
+    !Object.keys(manifest.dependencies).some((id) =>
+      id.startsWith("@dnd-kit/"),
+    ),
+  );
   // The sandbox feature is forced even when --features omits it; it runs on
   // eve's vendored sandbox, so it adds no dependency of its own.
   assert.equal(manifest.dependencies["@vercel/sandbox"], undefined);
@@ -349,6 +367,13 @@ test("generation produces a coherent app", async () => {
     join(target, "app/(marketing)/page.tsx"),
     "utf8",
   );
+  // The package site and example route must never shadow the starter homepage.
+  assert.equal(existsSync(join(target, "app/(labs)")), false);
+  assert.equal(existsSync(join(target, "public/docs")), false);
+  assert.equal(manifest.dependencies["react-markdown"], undefined);
+  assert.equal(manifest.dependencies["remark-gfm"], undefined);
+  assert.equal(existsSync(join(target, "app/(marketing)/example")), false);
+  assert.ok(existsSync(join(target, "components/marketing-home.tsx")));
   // The blog lives at /blog and in the nav; the homepage carries no post list.
   assert.doesNotMatch(landing, /LatestPosts|getAllPosts/);
   assert.equal(existsSync(join(target, "components/latest-posts.tsx")), false);
@@ -360,9 +385,17 @@ test("generation produces a coherent app", async () => {
     "utf8",
   );
   assert.match(sidebar, /\/dashboard\/integrations/);
-  assert.match(sidebar, /\/dashboard\/example/);
+  assert.doesNotMatch(sidebar, /\/dashboard\/example/);
+  assert.ok(!existsSync(join(target, "app/dashboard/example")));
   assert.match(sidebar, /\/dashboard\/billing/);
   assert.match(sidebar, /CreditCardIcon/);
+  assert.ok(sidebar.includes("/dashboard/schedules"));
+  assert.ok(existsSync(join(target, "app/dashboard/schedules/page.tsx")));
+  assert.ok(
+    readFileSync(join(target, "agent/schedules/tasks.ts"), "utf8").includes(
+      "if (await agentAdmission(owner.id)) return null;",
+    ),
+  );
 
   // Billing: the paywall, the admission check, the env keys, the schema, and
   // the pricing section each land through their own anchor.
@@ -378,7 +411,8 @@ test("generation produces a coherent app", async () => {
   // A call cut off by Stop reports no usage, so billing meters every model
   // call before it is sent.
   const agent = readFileSync(join(target, "agent/agent.ts"), "utf8");
-  assert.match(agent, /^    meteredModel\(selection\)$/m);
+  assert.match(agent, /assistantModel\(/);
+  assert.match(agent, /^ {4}meteredModel\(selection\)$/m);
   assert.match(agent, /from "@\/lib\/billing\/model"/);
   assert.match(
     readFileSync(join(target, "lib/env.ts"), "utf8"),
@@ -396,6 +430,7 @@ test("generation produces a coherent app", async () => {
   );
   assert.match(landing, /<PricingSection \/>/);
   for (const file of [
+    "app/api/billing/quota/route.ts",
     "lib/billing/plans.ts",
     "lib/billing/portal.ts",
     "components/downgrade-dialog.tsx",
@@ -458,7 +493,7 @@ test("generation produces a coherent app", async () => {
   assert.match(setup, /STRIPE_WEBHOOK_SECRET/);
   assert.match(
     setup,
-    /^vercel connect create google --connection-method oauth --name acme --data @\.\/google-oauth\.json$/m,
+    /^vercel connect create google --connection-method oauth --name acme --data @\.\.\/google-oauth\.json$/m,
     "google's OAuth client file is documented",
   );
   // The curated `github` connector publishes no connection methods, and
@@ -551,7 +586,7 @@ test("setup --dry-run describes every step without running one", () => {
   // The Vercel project and its database take the chosen name, not the
   // directory's.
   assert.match(output, /vercel link --project rocket/);
-  assert.match(output, /vercel install neon --name rocket/);
+  assert.match(output, /vercel install neon --name rocket --no-env-pull/);
   assert.doesNotMatch(output, /--project acme|--name acme/);
   assert.match(output, /vercel connect create notion/);
   assert.match(output, /Creates a Notion connector named notion\//);
@@ -586,6 +621,7 @@ test("setup --dry-run describes every step without running one", () => {
     "components/downgrade-dialog.tsx",
     "components/pricing-section.tsx",
     "app/(marketing)/pricing",
+    "app/api/billing/quota",
     "lib/billing",
   ]) {
     assert.equal(existsSync(join(target, file)), false, `${file} leaked`);
@@ -653,11 +689,11 @@ test("list --json is the catalog, and nothing else, on stdout", () => {
   assert.equal(byId["agent-sandbox"].selection, "always");
   assert.equal(byId.integrations.selection, "implied");
   assert.equal(byId.billing.selection, "optional");
+  assert.equal(byId["dashboard-example"], undefined);
+  assert.ok(!catalog.defaultFeatures.includes("dashboard-example"));
   assert.ok(!catalog.defaultFeatures.includes("billing"));
   assert.ok(catalog.defaultFeatures.includes("blog"));
-  const neon = byId["neon-database"].setup.find(
-    (step) => step.id === "neon-install",
-  );
+  const neon = byId["neon-database"].setup.find((step) => step.id === "neon");
   assert.equal(neon.needsBrowser, true);
   const google = catalog.integrations.find((entry) => entry.id === "google");
   assert.equal(google.byoOAuth, true);

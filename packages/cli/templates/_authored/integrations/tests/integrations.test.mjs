@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { integrationIds, integrations } from "../lib/integrations.ts";
 
@@ -18,10 +18,19 @@ test("each catalog entry names an MCP endpoint and its own connector", () => {
   }
 });
 
-// eve registers every file in this directory for every user. A static
-// connection beside the resolver would hand one user's grant to everyone, so
-// the resolver has to be the only file there.
-test("the dynamic resolver is the only connection eve discovers", () => {
+// Dashboard connections stay behind the per-user resolver. Only allow
+// additional agent-wide connections explicitly installed from Eve.
+test("only opted-in Eve connections accompany the dynamic resolver", () => {
+  const { eve = [] } = JSON.parse(
+    readFileSync(new URL("../.ai-startup.json", import.meta.url), "utf8"),
+  );
+  const expected = ["integrations.ts"];
+  for (const item of eve) {
+    if (!item.startsWith("connection/")) continue;
+    const id = item.slice("connection/".length);
+    assert.ok(!integrationIds.includes(id), `${id} must use the resolver`);
+    expected.push(`${id}.ts`);
+  }
   const files = readdirSync(new URL("../agent/connections", import.meta.url));
-  assert.deepEqual(files.sort(), ["integrations.ts"]);
+  assert.deepEqual(files.sort(), expected.sort());
 });

@@ -10,7 +10,7 @@ The build order is core reference template → extraction →
 feature-selection CLI → packed-tarball generation smoke. Generate a functional
 marketing landing page, auth, dashboard, and lightweight EVE assistant, with small
 optional integrations. No requirement to implement every platform SDK demo first.
-Incremental `add` is future work, not a first-release prerequisite.
+Incremental `add` compares plans for the current and requested selections.
 
 ## Locked stack decisions
 
@@ -368,11 +368,14 @@ Wrap every rendered block in sentinels:
 {/* @scaffold:end better-auth */}
 ```
 
-And **keep the `@scaffold:<anchor>` marker in the output file.** These reserve a
-safe mutation boundary for a future command such as `ai-startup add <feature>`;
-that command is not implemented or a first-release prerequisite. Before shipping
-`add`, require ordered re-composition, idempotency, collision refusal, and preservation
-of edited user files and secrets. Markers alone do not prove safe incremental edits.
+Keep the `ai-startup:begin` and `ai-startup:end` markers in output files.
+`ai-startup add` resolves the saved selections and their union with the request.
+It checks touched regions against the previous plan, composes the new bodies
+in priority order and adds only missing imports. It refuses file collisions
+and conflicting managed edits before applying changes. It preserves local
+secrets and connector UIDs. Package installs and Eve registry commands run
+separately after local file changes. Each successful Eve install is recorded
+so retries skip earlier successes.
 
 ---
 
@@ -434,5 +437,4 @@ The engine is ready for the feature-selection/packed-consumer gates when:
 Keep the reference oracle independent; never regenerate it just to make equality
 pass. The first-release consumer gate packs the actual CLI, installs that tarball
 outside the workspace, and proves feature selection, generation, install/build, and
-app behavior. Neither future incremental `add` nor unselected optional integrations
-are prerequisites. This contract is not a claim that any generator checks have passed.
+app behavior. The packed smoke also exercises repeatable additions. This contract is not a claim that any generator checks have passed.

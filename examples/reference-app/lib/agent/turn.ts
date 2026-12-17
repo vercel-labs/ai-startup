@@ -10,19 +10,42 @@ type StreamEvent = {
 // `cause: { deliveryId }`. A hook's cancel carries no delivery: eve 1.10.0 sends
 // no `cause` at all, though its docs promise `{ hook }`, so any cancel that is
 // not a delivery is the app's.
-export function stoppedByApp(
+export function appStopReason(
   events: readonly StreamEvent[],
   turnId: string,
-): boolean {
+): "quota" | "check-quota" | "unknown" | undefined {
   const settled = events.findLast(
     (event) =>
       event.type === "turn.settled" &&
       isRecord(event.data) &&
       event.data.turnId === turnId,
   );
-  if (!settled || !isRecord(settled.data)) return false;
+  if (!settled || !isRecord(settled.data)) return;
   const { outcome, cause } = settled.data;
-  return outcome === "cancelled" && !(isRecord(cause) && "deliveryId" in cause);
+  if (outcome !== "cancelled" || (isRecord(cause) && "deliveryId" in cause))
+    return;
+  if (isRecord(cause)) return cause.hook === "usage" ? "quota" : "unknown";
+
+  // A cause-less cancellation can be the meter only if this turn spent
+  // tokens. Confirm against billing before attributing it to the limit.
+  return events.some(
+    (event) =>
+      event.type === "usage.recorded" && event.scope?.turnId === turnId,
+  )
+    ? "check-quota"
+    : "unknown";
+}
+
+export async function quotaExceeded(signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch("/api/billing/quota", {
+      cache: "no-store",
+      signal,
+    });
+    return response.ok && (await response.json()).exceeded === true;
+  } catch {
+    return false;
+  }
 }
 
 // The app clamps every model call's output (lib/billing/meter.ts), and a call

@@ -3,8 +3,9 @@
 // logged in" — instead of collapsing failures into a boolean.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { type RunResult, run, which } from "./process.ts";
+import { join, relative } from "node:path";
+import { repositoryRoot } from "./link.ts";
+import { type RunResult, readVercel, run, which } from "./process.ts";
 
 export interface ProjectLink {
   projectId: string;
@@ -26,7 +27,13 @@ export function readProjectLink(cwd: string): ProjectLink | null {
     >;
     const projectId = parsed.projectId;
     const orgId = parsed.orgId;
-    if (typeof projectId !== "string" || typeof orgId !== "string") return null;
+    if (
+      typeof projectId !== "string" ||
+      typeof orgId !== "string" ||
+      !/^[\w-]+$/.test(projectId) ||
+      !/^[\w-]+$/.test(orgId)
+    )
+      return null;
     return {
       projectId,
       orgId,
@@ -39,7 +46,7 @@ export function readProjectLink(cwd: string): ProjectLink | null {
 }
 
 export async function whoami(cwd: string): Promise<string | null> {
-  const result = await run("vercel", ["whoami"], { cwd, timeoutMs: 30_000 });
+  const result = await readVercel(cwd, ["whoami"]);
   if (result.code !== 0) return null;
   const name = result.stdout.trim().split("\n").at(-1)?.trim();
   return name && name.length > 0 ? name : null;
@@ -63,25 +70,171 @@ export interface EnvEntry {
   target: string[];
 }
 
-/** Lists which keys exist in an environment, never their values. */
-export async function listEnv(
-  cwd: string,
-  environment: string,
-): Promise<{ keys: string[]; result: RunResult }> {
-  const result = await run(
-    "vercel",
-    ["env", "ls", "--environment", environment],
-    {
-      cwd,
-      timeoutMs: 60_000,
-    },
-  );
+// An unknown response must never mean "provision a new resource".
+// JSON can include readable values. Keep only key names and discard raw output.
+export async function listEnv(cwd: string, environment: string) {
+  const link = readProjectLink(cwd);
+  const result = await readVercel(cwd, [
+    "env",
+    "ls",
+    "--environment",
+    environment,
+    "--json",
+    ...scopeArgs(link),
+  ]);
   const keys: string[] = [];
-  for (const line of result.stdout.split("\n")) {
-    const match = /^\s*([A-Z][A-Z0-9_]*)\s{2,}/.exec(line);
-    if (match?.[1]) keys.push(match[1]);
+  if (result.code === 0) {
+    try {
+      const data = JSON.parse(result.stdout);
+      const entries = Array.isArray(data)
+        ? data
+        : (data.envs ?? data.environmentVariables ?? data.variables);
+      if (!Array.isArray(entries) || data.pagination?.next) throw new Error();
+      for (const row of entries) {
+        const key = row?.key ?? row?.name;
+        if (typeof key !== "string" || !key) throw new Error();
+        if (!row.gitBranch) keys.push(key);
+      }
+    } catch {
+      result.code = 1;
+      keys.length = 0;
+    }
   }
-  return { keys: [...new Set(keys)].sort(), result };
+  return {
+    keys: [...new Set(keys)].sort(),
+    result: { ...result, stdout: "", stderr: "" },
+  };
+}
+
+// A connected integration can exist with Development disabled. An absent
+// environment variable by itself is insufficient evidence to create one.
+export async function integrationStatus(
+  cwd: string,
+  link: ProjectLink | null,
+  slug: string,
+) {
+  const result = await readVercel(cwd, [
+    "integration",
+    "list",
+    "--integration",
+    slug,
+    "--json",
+    ...scopeArgs(link),
+  ]);
+  if (result.code !== 0) return "unknown";
+  try {
+    const data = JSON.parse(result.stdout);
+    const resources = Array.isArray(data)
+      ? data
+      : (data.resources ?? data.stores);
+    if (!Array.isArray(resources) || data.pagination?.next) return "unknown";
+    return resources.length ? "connected" : "absent";
+  } catch {
+    return "unknown";
+  }
+}
+
+export async function vercelCompatibility(cwd: string) {
+  const result = await run("vercel", ["install", "--help"], {
+    cwd,
+    timeoutMs: 15000,
+  });
+  return (
+    result.code === 0 &&
+    (result.stdout + result.stderr).includes("--no-env-pull")
+  );
+}
+
+export async function projectIssue(
+  cwd: string,
+  link: ProjectLink,
+  checkRoot = true,
+) {
+  if (
+    (process.env.VERCEL_PROJECT_ID &&
+      process.env.VERCEL_PROJECT_ID !== link.projectId) ||
+    (process.env.VERCEL_ORG_ID && process.env.VERCEL_ORG_ID !== link.orgId)
+  )
+    return "The shell’s Vercel project or team conflicts with this app. Check VERCEL_PROJECT_ID and VERCEL_ORG_ID.";
+  const result = await readVercel(cwd, [
+    "api",
+    `/v9/projects/${link.projectId}`,
+    "--raw",
+    ...scopeArgs(link),
+  ]);
+  const unavailable =
+    "Cannot verify the Vercel project and team. Check access and the project link.";
+  if (result.code !== 0) return unavailable;
+  try {
+    const project = JSON.parse(result.stdout);
+    if (project.id !== link.projectId || project.accountId !== link.orgId)
+      return unavailable;
+    if (!checkRoot || !project.link) return;
+    const repo = repositoryRoot(cwd);
+    if (!repo) return "Cannot verify the Git root of this linked project.";
+    const expected = relative(repo, cwd).replaceAll("\\", "/");
+    const actual = (project.rootDirectory ?? "")
+      .replace(/^\.(?:\/|$)/, "")
+      .replace(/\/$/, "");
+    if (actual !== expected)
+      return `Vercel Root Directory must point to ${expected || "the repository root"} for this app. Check the connected Git repository.`;
+    const tracked = await run(
+      "git",
+      ["ls-files", "--error-unmatch", "package.json"],
+      { cwd, timeoutMs: 5000 },
+    );
+    if (tracked.code !== 0)
+      return "The connected Git repository does not track this app’s package.json. Check the repository before deploying.";
+  } catch {
+    return unavailable;
+  }
+}
+
+export async function deploymentTarget(
+  cwd: string,
+  link: ProjectLink,
+  host: string,
+  verifyHost = false,
+): Promise<"production" | "preview" | "unknown" | undefined> {
+  if (!/^[a-zA-Z0-9.-]+$/.test(host)) return;
+  const response = await readVercel(cwd, [
+    "api",
+    `/v13/deployments/${host}`,
+    "--raw",
+    ...scopeArgs(link),
+  ]);
+  if (response.code !== 0) return;
+  try {
+    const deployment = JSON.parse(response.stdout);
+    if (
+      deployment.projectId !== link.projectId ||
+      deployment.readyState !== "READY"
+    )
+      return;
+    if (
+      verifyHost &&
+      deployment.url !== host &&
+      !(Array.isArray(deployment.alias) && deployment.alias.includes(host))
+    )
+      return;
+    if (deployment.target === "production") return "production";
+    if (
+      deployment.target === "preview" ||
+      (deployment.target === null && !deployment.customEnvironmentId)
+    )
+      return "preview";
+    return "unknown";
+  } catch {
+    return;
+  }
+}
+
+export async function deploymentReady(
+  cwd: string,
+  link: ProjectLink,
+  host: string,
+) {
+  return Boolean(await deploymentTarget(cwd, link, host));
 }
 
 /**
@@ -102,7 +255,6 @@ export function envAddArgv(
     "--environment",
     environment,
     ...(sensitive ? ["--sensitive"] : []),
-    "--force",
     "--yes",
     ...scopeArgs(link),
   ];
@@ -144,13 +296,14 @@ export function pullEnv(
   cwd: string,
   link: ProjectLink | null,
   environment: string,
+  destination: string,
 ): Promise<RunResult> {
   return run(
     "vercel",
     [
       "env",
       "pull",
-      ".env.local",
+      destination,
       "--environment",
       environment,
       "--yes",
@@ -417,7 +570,7 @@ export function parseConnectorUid(
 
 /** `.env.example` is authored and meant to ship; every other `.env` is local state. */
 function isLocalEnvFile(path: string): boolean {
-  const name = path.split("/").at(-1) ?? path;
+  const name = path.replaceAll("\\", "/").split("/").at(-1) ?? path;
   return name.startsWith(".env") && name !== ".env.example";
 }
 
@@ -440,8 +593,13 @@ export function uploadedEnvFiles(stdout: string): string[] | null {
   } catch {
     return null;
   }
-  const files = (inventory as { files?: unknown }).files;
-  if (!Array.isArray(files)) return null;
+  const files = (inventory as { files?: unknown } | null)?.files;
+  if (
+    !Array.isArray(files) ||
+    !files.length ||
+    files.some((file) => typeof file?.path !== "string" || !file.path)
+  )
+    return null;
   return files
     .map((entry) => (entry as { path?: unknown })?.path)
     .filter((path): path is string => typeof path === "string")

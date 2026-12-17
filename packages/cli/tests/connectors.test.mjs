@@ -281,7 +281,9 @@ test("every page of the connector listing is read before anything is created", a
     outcomes.map(({ id, status }) => [id, status]),
     [
       ["connect:notion", "already"],
+      ["attach:notion", "already"],
       ["connect:github", "already"],
+      ["attach:github", "already"],
     ],
   );
 });
@@ -327,7 +329,9 @@ test("a connector created under another UID is written into lib/integrations.ts"
     rerun.map(({ id, status }) => [id, status]),
     [
       ["connect:notion", "already"],
+      ["attach:notion", "already"],
       ["connect:github", "already"],
+      ["attach:github", "already"],
     ],
   );
 });

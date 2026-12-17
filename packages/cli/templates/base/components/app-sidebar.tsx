@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 
+import { ChatHistory } from "@/components/chat-history";
 import { NavMain } from "@/components/nav-main";
 import { NavSecondary } from "@/components/nav-secondary";
 import { type NavUserAccount, NavUser } from "@/components/nav-user";
@@ -16,6 +17,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import {
+  CalendarClockIcon,
   CircleHelpIcon,
   CommandIcon,
   SearchIcon,
@@ -28,6 +30,11 @@ const navMain = [
     title: "Assistant",
     url: "/dashboard/agent",
     icon: <SparklesIcon />,
+  },
+  {
+    title: "Schedules",
+    url: "/dashboard/schedules",
+    icon: <CalendarClockIcon />,
   },
   // ai-startup:begin sidebar-nav
   // ai-startup:end sidebar-nav
@@ -65,6 +72,7 @@ export function AppSidebar({
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={navMain} />
+        <ChatHistory key={user.email} />
         <NavSecondary items={navSecondary} className="mt-auto" />
       </SidebarContent>
       <SidebarFooter>

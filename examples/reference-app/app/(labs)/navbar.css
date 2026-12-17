@@ -1,0 +1,53 @@
+@import "@vercel/geistdocs/styles.css";
+
+[data-geistdocs-container] > header {
+  background-color: var(--ds-background-100);
+}
+
+@supports (scrollbar-gutter: stable) {
+  html:has([data-geistdocs-container]) {
+    scrollbar-gutter: stable;
+  }
+
+  /* Radix adds a scrollbar-width margin when search locks page scrolling. */
+  body[data-scroll-locked]:has([data-geistdocs-container]) {
+    margin-right: 0 !important;
+  }
+}
+
+/* Lockup spacing adapted from vercel-labs/agent-browser's navbar-labs-lockup.css. */
+[data-geistdocs-container] > header a[aria-label="Vercel Labs"] + div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 6.2px;
+  height: 18px;
+  margin-left: 1px;
+}
+
+[data-geistdocs-container] > header a[aria-label="Vercel Labs"] + div > svg {
+  display: none;
+}
+
+[data-geistdocs-container] > header a[aria-label="Vercel Labs"] + div::before {
+  content: "";
+  flex: none;
+  width: 1.05px;
+  height: 14.8px;
+  background-color: currentColor;
+  transform: skewX(-19.25deg);
+}
+
+[data-geistdocs-container] > header a[aria-label="Vercel Labs"] + div + a,
+[data-geistdocs-container]
+  > header
+  a[aria-label="Vercel Labs"]
+  + div
+  ~ div
+  > nav {
+  margin-left: -2.3px;
+}
+
+[data-geistdocs-container] > header span.inline-grid {
+  transform: translateY(-0.5px);
+}

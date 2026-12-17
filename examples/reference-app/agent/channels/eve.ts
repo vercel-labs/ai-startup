@@ -1,7 +1,13 @@
-import { defineChannel, GET, type HttpRouteDefinition } from "eve/channels";
+import {
+  defineChannel,
+  GET,
+  POST,
+  type HttpRouteDefinition,
+} from "eve/channels";
 import { type AuthFn, ForbiddenError } from "eve/channels/auth";
 import { eveChannel } from "eve/channels/eve";
-import { ownerCookie, ownsSession } from "@/lib/agent/owner";
+import { ownsSession, recordChat, touchChat } from "@/lib/agent/owner";
+import { scheduleRoute } from "@/lib/agent/schedule-route";
 import { getAuth } from "@/lib/auth";
 import { CONNECT_ISSUER } from "@/lib/auth/issuer";
 import { agentAdmission } from "@/lib/billing/usage";
@@ -19,7 +25,7 @@ const appSession: AuthFn<Request> = async (request) => {
     if (denial) throw new ForbiddenError(denial);
   }
   const sessionId = new URL(request.url).pathname.split("/")[4];
-  if (sessionId && !ownsSession(request, session.user.id, sessionId))
+  if (sessionId && !(await ownsSession(session.user.id, sessionId)))
     throw new ForbiddenError({
       code: "session_not_found",
       message: "That conversation is not available.",
@@ -45,46 +51,58 @@ function timezoneOf(request: Request): string {
   return header && ZONES.has(header) ? header : "UTC";
 }
 
-// The new session ID exists only on the create response, so the ownership
-// cookie is set there. A session with no owner cookie is unreachable, including
-// by its creator, so report the failure instead of returning an orphan ID.
-function recordOwner(route: HttpRouteDefinition): HttpRouteDefinition {
+// Index the ID issued by Eve before the client starts reading the stream.
+// Only accepted turns move an existing conversation to the top of the list.
+function trackChat(route: HttpRouteDefinition): HttpRouteDefinition {
   return {
     ...route,
     async handler(request, args) {
+      if (request.method !== "POST") return route.handler(request, args);
+      const creating = route.path === "/eve/v1/session";
+      const input = creating ? request.clone() : null;
       const response = await route.handler(request, args);
       if (response.status !== 202) return response;
-      const [session, body] = await Promise.all([
-        getAuth().api.getSession({ headers: request.headers }),
-        response.clone().json() as Promise<{ sessionId: string }>,
-      ]);
-      const cookie =
-        session &&
-        ownerCookie(
-          session.user.id,
-          body.sessionId,
-          new URL(request.url).protocol === "https:",
-        );
-      if (cookie) {
-        const owned = new Response(response.body, response);
-        owned.headers.append("Set-Cookie", cookie);
-        return owned;
+      // Eve has already accepted the delivery. An ordering update must
+      // never turn that success into a retry, but a new session cannot
+      // be opened until its ownership is recorded.
+      try {
+        const session = await getAuth().api.getSession({
+          headers: request.headers,
+        });
+        if (!session) return Response.json({ ok: false }, { status: 401 });
+        if (input) {
+          const { sessionId } = await response.clone().json();
+          const body = await input.json().catch(() => null);
+          await recordChat(session.user.id, sessionId, body?.message);
+        } else {
+          const id = new URL(request.url).pathname.split("/")[4];
+          if (id) await touchChat(session.user.id, id);
+        }
+      } catch {
+        console.error("Could not update chat history after delivery");
+        if (creating)
+          return Response.json(
+            { ok: false, code: "chat_index_failed" },
+            { status: 503 },
+          );
       }
-      return Response.json(
-        { ok: false, code: "agent_unavailable" },
-        { status: 503, headers: { "Cache-Control": "no-store" } },
-      );
+      return response;
     },
   };
 }
 
 const standard = eveChannel({ auth: appSession, uploadPolicy: "disabled" });
 
-// Health, the session routes, and the connection OAuth callback only: no
+// Health, sessions, personal schedules and OAuth callbacks only. No
 // task-input surface and no agent inspection. The framework's own health route
 // is replaced because an uptime probe must not be cached by a CDN.
-export default defineChannel({
+export default defineChannel<undefined, void, { address: string }>({
+  async receive({ message, target, ...options }, { from }) {
+    return from(target.address).send(message, options);
+  },
   routes: [
+    GET("/eve/v1/schedules", scheduleRoute),
+    POST("/eve/v1/schedules", scheduleRoute),
     GET("/eve/v1/health", async () =>
       Response.json(
         { ok: true, status: "ready" },
@@ -100,7 +118,7 @@ export default defineChannel({
       // the turn parked forever and the redirect from Connect 404s.
       if (route.path.startsWith("/eve/v1/connections/")) return [route];
       if (!route.path.startsWith("/eve/v1/session")) return [];
-      return [route.path === "/eve/v1/session" ? recordOwner(route) : route];
+      return [trackChat(route)];
     }),
   ],
 });

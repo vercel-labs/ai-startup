@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
+import { ScheduleCacheProvider } from "@/components/schedule-cache";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getAuth } from "@/lib/auth";
@@ -36,7 +37,11 @@ export default async function DashboardLayout({
             image: session.user.image,
           }}
         />
-        <SidebarInset>{children}</SidebarInset>
+        <SidebarInset>
+          <ScheduleCacheProvider accountId={session.user.id}>
+            {children}
+          </ScheduleCacheProvider>
+        </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>
   );

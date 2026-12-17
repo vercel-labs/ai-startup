@@ -51,14 +51,6 @@ smaller schema payload, which is the lever to pull if cost bites.`,
     byoOAuth: true,
     oauthDocsUrl: "https://console.cloud.google.com/apis/credentials",
   }),
-  defineConnection({
-    id: "stripe",
-    name: "Stripe",
-    description:
-      "Manage customers, payments, invoices, subscriptions, products, and other Stripe billing data.",
-    mcpUrl: "https://mcp.stripe.com",
-    method: "mcp",
-  }),
 ];
 
 // Every customer-managed OAuth client has to allow this redirect URL, or the

@@ -1,0 +1,320 @@
+.claude,
+.openai,
+.cursor {
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: var(--agent-mark) center / contain no-repeat;
+}
+
+.claude {
+  --agent-mark: url("./agent-marks/claude.svg");
+}
+
+.openai {
+  --agent-mark: url("./agent-marks/openai.svg");
+}
+
+.cursor {
+  --agent-mark: url("./agent-marks/cursor.svg");
+}
+
+.demo {
+  --line: var(--preview-border);
+  --muted: var(--ds-gray-900);
+  --surface: var(--ds-background-100);
+  margin: clamp(32px, 4vw, 52px) auto 0;
+  display: grid;
+  grid-template-columns: 25% 50% 25%;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ds-gray-1000);
+  isolation: isolate;
+  container-type: inline-size;
+}
+.demo > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow:
+    0 2px 4px #00000006,
+    0 12px 32px -16px #0002;
+}
+.signup {
+  margin-right: -32px;
+  padding-right: 32px;
+}
+.billing {
+  margin-left: -32px;
+  padding-left: 32px;
+}
+.signup,
+.billing {
+  font-size: 12px;
+  color: var(--muted);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 38px;
+  border-bottom: 1px solid var(--line);
+  font:
+    11px var(--font-geist-mono),
+    monospace;
+}
+.signupForm,
+.invoice {
+  padding-inline: 3cqw;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.signupForm {
+  gap: 5px;
+  min-height: 230px;
+  padding-block: 8px;
+}
+.invoice {
+  height: 230px;
+}
+.signupForm h3 {
+  color: var(--ds-gray-1000);
+  font-size: clamp(14px, 1.85cqw, 20px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  margin-bottom: 4px;
+}
+.signupForm p {
+  font-size: 11px;
+  text-align: center;
+  text-wrap: balance;
+}
+.signupForm :where(p) span {
+  color: var(--ds-gray-1000);
+  font-weight: 500;
+}
+.field,
+.createAccount,
+.manage {
+  font-weight: 500;
+  font-size: 11px;
+  padding: 7px 0;
+  border-radius: 6px;
+  text-align: center;
+}
+.manage,
+.field {
+  border: 1px solid var(--line);
+}
+.field {
+  font-weight: 400;
+  padding: 3px 8px;
+  text-align: left;
+}
+.createAccount {
+  padding-block: 4px;
+  color: var(--surface);
+  background: var(--ds-gray-1000);
+}
+.invoice strong,
+.row,
+.manage {
+  color: var(--ds-gray-1000);
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 500;
+}
+.row:first-child {
+  font-size: 16px;
+  letter-spacing: -0.035em;
+}
+.row span {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.row:where(:first-child) span {
+  background: var(--ds-gray-alpha-200);
+  border-radius: 99px;
+  padding: 2px 8px;
+}
+.invoice p {
+  margin: 4px 0 20px;
+}
+.invoice strong {
+  font-weight: 550;
+  font-size: 28px;
+  letter-spacing: -0.05em;
+}
+.meter {
+  height: 5px;
+  margin: 8px 0 22px;
+  border-radius: 4px;
+  background: linear-gradient(
+    to right,
+    currentColor 36%,
+    var(--ds-gray-alpha-200) 36%
+  );
+}
+.demo .workspace {
+  position: relative;
+  z-index: 1;
+  box-shadow:
+    0 0 0 var(--workspace-ring) var(--surface),
+    0 18px 54px -16px #0003,
+    0 3px 9px #0001;
+}
+.workspace .bar {
+  padding: 0 18px;
+  height: 48px;
+  justify-content: start;
+  font: inherit;
+  font-weight: 600;
+}
+.chat {
+  display: grid;
+  align-content: center;
+  gap: 12px;
+  padding: 22px clamp(16px, 3cqw, 32px);
+  font-size: 14px;
+}
+.prompt {
+  justify-self: end;
+  padding: 9px 14px;
+  border-radius: 18px;
+  background: var(--ds-gray-alpha-200);
+  margin-bottom: 6px;
+}
+.read,
+.write,
+.composer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.chat svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ds-gray-1000);
+}
+.answer {
+  text-wrap: pretty;
+}
+.composer {
+  margin: 0 16px 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 10px 10px 10px 16px;
+}
+.composer svg:last-child {
+  margin-left: auto;
+  padding: 4px;
+  border-radius: 100%;
+  background: var(--ds-gray-1000);
+  color: var(--surface);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat > * {
+    animation: reveal 450ms ease-out backwards;
+  }
+  .read {
+    animation-delay: 1.35s;
+  }
+  .write {
+    animation-delay: 2.8s;
+  }
+  .answer {
+    animation-delay: 4s;
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+  }
+}
+@media (max-width: 840px) {
+  .demo {
+    max-width: 540px;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .workspace {
+    grid-area: 1 / 1 / 2 / 3;
+  }
+  .signup,
+  .billing {
+    margin: 0;
+    padding: 0;
+  }
+  .signupForm,
+  .invoice {
+    padding-inline: 12px;
+  }
+  .invoice {
+    height: 190px;
+  }
+  .signupForm {
+    min-height: 190px;
+  }
+  .meter,
+  .invoice .row:nth-child(3) {
+    display: none;
+  }
+  .invoice strong {
+    font-size: 23px;
+  }
+}
+@container (max-width: 380px) {
+  .workspace .bar {
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+  .chat {
+    font-size: 13px;
+  }
+  .read,
+  .write,
+  .composer {
+    font-size: 11px;
+  }
+  .bar {
+    font-size: 9px;
+  }
+  .signupForm,
+  .invoice {
+    padding-inline: 8px;
+  }
+  .invoice {
+    height: 172px;
+  }
+  .signupForm {
+    min-height: 172px;
+    gap: 4px;
+  }
+  .field,
+  .manage,
+  .createAccount,
+  .signupForm p {
+    font-size: 10px;
+  }
+  .row:first-child {
+    font-size: 13px;
+  }
+}
+
+@container (max-width: 300px) {
+  .manage {
+    font-size: 9px;
+  }
+}

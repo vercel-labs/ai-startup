@@ -1,31 +1,39 @@
+import { CommandIcon } from "lucide-react";
 import Link from "next/link";
-import { SparklesIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export function Nav() {
   return (
-    <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur">
+    <header className="sticky top-0 z-40 bg-background/90 backdrop-blur-md">
       <nav
         aria-label="Main navigation"
-        className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-6 py-2"
+        className="mx-auto flex min-h-16 max-w-screen-2xl flex-wrap items-center gap-x-5 gap-y-3 px-5 py-3 sm:px-6"
       >
         <Link
           href="/"
-          className="flex items-center gap-2 text-sm font-semibold tracking-tight"
+          className="flex min-w-0 items-center gap-2 text-xl font-semibold tracking-[-0.05em] [overflow-wrap:anywhere] sm:text-2xl"
         >
-          <SparklesIcon className="size-4" aria-hidden="true" />
+          <CommandIcon aria-hidden="true" className="size-5 shrink-0" />
           {"__AI_STARTUP_PROJECT_TITLE__"}
         </Link>
-        {/* ai-startup:begin nav */}
-        {/* ai-startup:end nav */}
-        <div className="ml-auto flex items-center gap-4">
+        <div className="order-last flex w-full flex-wrap items-center gap-3 md:order-none md:w-auto md:gap-1">
+          <Link
+            href="/product"
+            className="px-1 text-sm font-medium text-muted-foreground hover:text-foreground sm:px-2.5"
+          >
+            Product
+          </Link>
+          {/* ai-startup:begin nav */}
+          {/* ai-startup:end nav */}
+        </div>
+        <div className="ml-auto flex items-center gap-3">
           <Link
             href="/sign-in"
-            className="px-2.5 text-sm font-medium outline-none hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="px-1 sm:px-2.5 text-sm font-medium outline-none hover:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            Login
+            Sign in
           </Link>
-          <Button asChild>
+          <Button asChild className="hidden h-8 rounded-md px-3 sm:inline-flex">
             <Link href="/sign-up">Get started</Link>
           </Button>
         </div>

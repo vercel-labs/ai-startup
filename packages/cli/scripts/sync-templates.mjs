@@ -46,6 +46,10 @@ const SKIP_DIRS = new Set([
 
 /** Files the generator writes itself, or that must never ship. */
 const EXCLUDED = new Set([
+  // The package homepage and docs belong to the reference site.
+  // Generated projects use the authored marketing page at /.
+  ...walk(appRoot, "app/(labs)"),
+  ...walk(appRoot, "public/docs"),
   // Written by the executor from the plan.
   "package.json",
   "lib/integrations.ts",
@@ -71,7 +75,7 @@ const EXCLUDED = new Set([
   "tests/browser-network.smoke.mjs",
   "tests/helpers/browser-guard.mjs",
   // Replaced by an authored version: the reference copies assert against the
-  // blog, the example dashboard, and this workspace's exact model pins.
+  // blog and this workspace's exact model pins.
   "tests/agent-template.test.mjs",
   "tests/auth.smoke.mjs",
   // Duplicates tests/agent.smoke.mjs and additionally reads _posts, which only
@@ -81,6 +85,7 @@ const EXCLUDED = new Set([
 
 /** Reference-app path -> owning feature. Everything else is base. */
 const FEATURE_FILES = {
+  internal: [], // Workspace-only sources live in _authored/internal.
   blog: [
     "_posts/hello-world.md",
     "_posts/the-assistant.md",
@@ -95,23 +100,17 @@ const FEATURE_FILES = {
   ],
   integrations: [
     "agent/connections/integrations.ts",
+    "agent/tools/connected_apps.ts",
     "app/dashboard/integrations/page.tsx",
-    "components/integration-icon.tsx",
     "lib/connect.ts",
     "tests/connect.test.mjs",
   ],
   "bot-protection": ["lib/botid.ts", "tests/botid.test.mjs"],
-  "dashboard-example": [
-    "app/dashboard/example/page.tsx",
-    "app/dashboard/example/data.json",
-    "components/chart-area-interactive.tsx",
-    "components/data-table.tsx",
-    "components/section-cards.tsx",
-  ],
   "agent-sandbox": ["agent/sandbox/sandbox.ts"],
   billing: [
     "agent/hooks/usage.ts",
     "app/(marketing)/pricing/page.tsx",
+    "app/api/billing/quota/route.ts",
     "app/api/billing/webhook/route.ts",
     "app/dashboard/billing/page.tsx",
     "app/plans/layout.tsx",
@@ -122,6 +121,7 @@ const FEATURE_FILES = {
     "lib/billing/actions.ts",
     "lib/billing/checkout.ts",
     "lib/billing/entitlement.ts",
+    "lib/billing/legacy-usage.ts",
     "lib/billing/meter.ts",
     "lib/billing/model.ts",
     "lib/billing/plans.ts",
@@ -299,15 +299,15 @@ const PRUNED = new Set([
   // Browser harnesses stayed in the workspace, so the generated app does not
   // pay for a Chromium download on install.
   "@playwright/test",
+  // The Labs navbar and documentation only ship on the reference site.
+  "@vercel/geistdocs",
+  // Only the Labs documentation renders GitHub Flavored Markdown.
+  "react-markdown",
+  "remark-gfm",
 ]);
 
 /** Owned by a feature manifest instead of the base. */
 const FEATURE_OWNED = new Set([
-  "@dnd-kit/core",
-  "@dnd-kit/modifiers",
-  "@dnd-kit/sortable",
-  "@dnd-kit/utilities",
-  "@tanstack/react-table",
   "@vercel/analytics",
   "@vercel/connect",
   "@vercel/speed-insights",

@@ -4,7 +4,12 @@ import { cn } from "@/lib/utils";
 import type { UIMessage } from "ai";
 import type { ComponentProps, HTMLAttributes } from "react";
 import { memo } from "react";
-import { Streamdown } from "streamdown";
+import {
+  defaultComponents,
+  type DefaultComponents,
+  Streamdown,
+} from "streamdown";
+import { domain, webUrl } from "@/lib/agent/web";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -41,6 +46,29 @@ export const MessageContent = ({
   </div>
 );
 
+// Preserve descriptive links, dashboard navigation and Streamdown's link checks.
+const Citation: DefaultComponents["a"] = (props) => {
+  const url = webUrl(props.href);
+  const label = props.children;
+  if (
+    !url ||
+    typeof label !== "string" ||
+    (label !== props.href && label !== domain(url) && label !== url.hostname)
+  )
+    return <defaultComponents.a {...props} />;
+  return (
+    <defaultComponents.a
+      {...props}
+      className="inline-block max-w-full truncate rounded-full bg-muted px-2 align-middle text-xs leading-5 font-normal text-muted-foreground no-underline hover:text-foreground"
+      title={url.href}
+    >
+      {domain(url)}
+    </defaultComponents.a>
+  );
+};
+
+export const webResponseComponents = { a: Citation };
+
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 
 export const MessageResponse = memo(
@@ -55,6 +83,7 @@ export const MessageResponse = memo(
   ),
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
+    prevProps.components === nextProps.components &&
     prevProps.mode === nextProps.mode,
 );
 

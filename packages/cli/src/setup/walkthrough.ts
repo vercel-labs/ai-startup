@@ -7,8 +7,9 @@
 // running it twice does not create a second database or a duplicate connector.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, relative } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Connection } from "@ai-startup/feature-kit";
 import {
   listenForwardArgv,
@@ -25,6 +26,8 @@ import {
   connections as connectionCatalog,
   connectorArgv,
 } from "../catalog/connections.ts";
+import { features as featureCatalog } from "../catalog/features.ts";
+import { type PlannedSetupStep, setupPlan } from "../engine/plan.ts";
 import {
   bullet,
   failure,
@@ -32,32 +35,56 @@ import {
   info,
   line,
   log,
-  note,
   command as printCommand,
+  setupStep,
   skipped,
   spinner,
   success,
+  table,
   warn,
+  withProgress,
 } from "../tui/output.ts";
 import {
   confirm,
   isInteractive,
+  PromptCancelledError,
   select,
   stepAction,
   text,
 } from "../tui/prompt.ts";
 import {
+  databaseEnvironment,
+  databaseIssue,
+  dependenciesInstalled,
+  deploymentDatabaseIssue,
+  hasProbe,
+  neonConnectionProblem,
+  probeDatabase,
+  probeHint,
+  schemaVersion,
+} from "./database.ts";
+import { syncDevelopment } from "./environment.ts";
+import {
   blockedByPlan,
   checkGatewayAccess,
   describeVerdict,
-  type ModelVerdict,
-  pickModels,
-  writeAgentModels,
   FREE_TIER_MODELS_URL,
   gatewayCredential,
+  type ModelVerdict,
+  pickModels,
   readAgentModels,
+  writeAgentModels,
 } from "./gateway.ts";
-import { formatCommand, type RunResult, run, which } from "./process.ts";
+import { repositoryRoot, runLink } from "./link.ts";
+import {
+  cliCommand,
+  formatCommand,
+  openBrowser,
+  type RunResult,
+  run,
+  which,
+} from "./process.ts";
+import { atomicWrite, lockSetup, Progress, SetupError } from "./progress.ts";
 import {
   endpointSecret,
   firstListedId,
@@ -65,38 +92,69 @@ import {
   keyMode,
   listenSecret,
   objectId,
+  parseStripeJson,
   readLocalEnv,
   stripeInstalled,
   writeLocalEnv,
 } from "./stripe.ts";
 import {
   addEnv,
-  envAddArgv,
   attachArgv,
   type Connector,
+  deploymentTarget,
   deploymentUrl,
+  envAddArgv,
+  integrationStatus,
   listConnectors,
   listEnv,
   type ProjectLink,
   parseConnectorUid,
   productionDomain,
-  pullEnv,
+  projectIssue,
   readCatalogConnectorUid,
   readProjectLink,
   scopeArgs,
   uploadedEnvFiles,
+  vercelCompatibility,
   vercelInstalled,
   whoami,
   writeCatalogConnectorUid,
 } from "./vercel.ts";
 
-export type StepStatus = "done" | "already" | "skipped" | "failed" | "stopped";
+export type StepStatus =
+  | "done"
+  | "already"
+  | "skipped"
+  | "failed"
+  | "blocked"
+  | "waiting"
+  | "stopped";
+
+export interface AgentOptions {
+  wait: boolean;
+  open: boolean;
+  allowDeploy: boolean;
+  allowLiveStripe: boolean;
+  oauthFile?: string;
+}
+export interface Handoff {
+  kind: "browser" | "approval" | "agent";
+  instructions: string;
+  browserOpened?: boolean;
+  url?: string;
+  check?: string;
+  project?: string;
+  teamId?: string;
+}
 
 export interface StepOutcome {
   id: string;
   title: string;
   status: StepStatus;
   detail?: string;
+  action?: Handoff;
+  warning?: string;
+  target?: "production" | "preview" | "unknown";
 }
 
 export interface ProjectState {
@@ -119,6 +177,20 @@ export function readProjectState(root: string): ProjectState | null {
       features: string[];
       connections: string[];
     }>;
+    if (
+      !parsed ||
+      typeof parsed.projectName !== "string" ||
+      !/^[a-z0-9-]+$/.test(parsed.projectName) ||
+      !["pnpm", "npm", "bun", "yarn"].includes(
+        parsed.packageManager ?? "npm",
+      ) ||
+      ![parsed.features ?? [], parsed.connections ?? []].every(
+        (value) =>
+          Array.isArray(value) &&
+          value.every((item) => typeof item === "string"),
+      )
+    )
+      return null;
     return {
       root,
       projectName: parsed.projectName ?? "app",
@@ -138,13 +210,18 @@ export interface WalkthroughOptions {
   assumeYes: boolean;
   /** Skip anything that provisions or deploys. */
   dryRun: boolean;
+  skipInstall?: boolean;
+  agent?: AgentOptions;
 }
 
 interface StepContext {
   cwd: string;
   assumeYes: boolean;
   dryRun: boolean;
+  progress?: Progress;
   outcomes: StepOutcome[];
+  plan?: PlannedSetupStep[];
+  agent?: AgentOptions;
   stopped: boolean;
   /** Name for the Vercel project and the resources provisioned into it. */
   projectName: string;
@@ -168,12 +245,17 @@ async function ask(
     canSkip: boolean;
   },
 ): Promise<"run" | "skip" | "quit"> {
-  heading(options.title);
-  if (options.detail) log(options.detail);
-  if (options.aside) log(options.aside, "quiet");
-  if (options.command) printCommand(options.command);
+  const position =
+    context.plan?.findIndex((step) => step.id === options.id) ?? -1;
+  if (position >= 0 && isInteractive() && !context.assumeYes) {
+    const planned = context.plan?.[position];
+    info(
+      `Step ${position + 1} of ${context.plan?.length}${planned?.interactive ? "  ·  Browser approval" : ""}`,
+    );
+  }
+  setupStep(options);
   // `--yes` and a pipe still print the step and move on. An interactive dry
-  // run asks, and "Run it" does not execute: the caller sees `dryRun` and
+  // run asks, and "Next" does not execute: the caller sees `dryRun` and
   // stops before the command.
   if (context.assumeYes) return context.dryRun ? "skip" : "run";
   if (context.dryRun && !isInteractive()) return "skip";
@@ -202,7 +284,21 @@ function record(
   // the summary keeps it from reading like the CLI made a choice for you.
   const reason =
     detail ?? (context.dryRun && status === "skipped" ? "dry run" : undefined);
-  context.outcomes.push({ id, title, status, detail: reason });
+  const planned = context.plan?.find((step) => step.id === id);
+  if (
+    context.agent &&
+    !context.dryRun &&
+    status === "skipped" &&
+    id !== "gateway-models"
+  )
+    status = "blocked";
+  context.outcomes.push({
+    id,
+    title: planned?.title ?? title,
+    status,
+    detail: reason,
+  });
+  context.progress?.record(id, status);
   if (status === "stopped") context.stopped = true;
 }
 
@@ -365,6 +461,13 @@ async function stepPreflight(
     record(context, "preflight", "Vercel CLI available", "done");
     return true;
   }
+  if (context.agent && !context.dryRun) {
+    handoff(context, "preflight", {
+      kind: "agent",
+      instructions: "Make the Vercel CLI available on PATH and resume.",
+    });
+    return false;
+  }
   const installed = await ensureVercelCli(context, packageManager);
   // A dry run already recorded this step. A real install has not.
   if (installed && !context.dryRun) {
@@ -386,6 +489,15 @@ async function ensureSignedIn(context: StepContext): Promise<boolean> {
     return true;
   }
   probe.stop("Not signed in to Vercel", "warn");
+  if (context.agent) {
+    handoff(context, "vercel-link", {
+      kind: "browser",
+      instructions:
+        "Start vercel login for the user, let them approve in the browser, then verify vercel whoami.",
+      check: "vercel-whoami",
+    });
+    return false;
+  }
   const shouldLogin = context.assumeYes
     ? false
     : await confirm({
@@ -420,7 +532,10 @@ async function ensureSignedIn(context: StepContext): Promise<boolean> {
   }
   // `vercel login` exits 0 when the device flow is abandoned, so only
   // `whoami` can say whether it worked.
-  const signedIn = await whoami(context.cwd);
+  const signedIn = await withProgress(
+    "Verifying Vercel sign-in",
+    whoami(context.cwd),
+  );
   if (!signedIn) {
     warn("Still not signed in to Vercel after `vercel login`.");
     record(
@@ -438,26 +553,116 @@ async function ensureSignedIn(context: StepContext): Promise<boolean> {
 
 async function stepLink(context: StepContext): Promise<boolean> {
   if (!context.dryRun && !(await ensureSignedIn(context))) return false;
+  if (
+    !context.dryRun &&
+    !(await withProgress(
+      "Checking Vercel CLI compatibility",
+      vercelCompatibility(context.cwd),
+    ))
+  ) {
+    const issue = "Update Vercel CLI. Setup requires install --no-env-pull.";
+    failure(issue);
+    record(context, "vercel-link", "Verify Vercel CLI", "failed", issue);
+    return false;
+  }
   const existing = readProjectLink(context.cwd);
-  if (existing) {
-    context.link = existing;
-    const who = context.account ? ` as ${context.account}` : "";
-    success(
-      `Already linked to Vercel project ${existing.projectName ?? existing.projectId}${who}`,
+  if (
+    !existing &&
+    !context.dryRun &&
+    (existsSync(join(context.cwd, ".vercel/project.json")) ||
+      context.progress?.data.project)
+  ) {
+    throw new SetupError(
+      "The saved Vercel link is missing or invalid. Restore it before running setup.",
     );
+  }
+  if (existing) {
+    if (!context.dryRun) {
+      const issue = await withProgress(
+        "Verifying Vercel project and team",
+        projectIssue(context.cwd, existing, false),
+      );
+      if (issue) throw new SetupError(issue);
+      context.progress?.bind(existing);
+    }
+    context.link = existing;
+    success(`Linked to ${existing.projectName ?? existing.projectId}`);
     record(context, "vercel-link", "Link a Vercel project", "already");
     return true;
+  }
+  if (context.agent && !context.dryRun) {
+    handoff(context, "vercel-link", {
+      kind: "agent",
+      instructions:
+        "Resolve the team with vercel teams ls --json and link the project with an explicit --scope before resuming.",
+    });
+    return false;
   }
   const signedIn = context.account
     ? `Signed in as ${context.account}. `
     : "Uses the account this terminal is signed in as. ";
   // Without `--project`, `vercel link` proposes the directory name, which
   // need not match the name chosen when the app was generated.
-  const argv = ["link", "--project", context.projectName];
+  const argv = [
+    "link",
+    "--project",
+    context.projectName,
+    ...(context.assumeYes && !context.dryRun ? ["--yes"] : []),
+  ];
+  let repo = repositoryRoot(context.cwd);
+  if (repo && repo !== context.cwd && !context.dryRun) {
+    if (context.assumeYes)
+      throw new SetupError(
+        "This app is inside another Git repository. Run interactive setup to choose the repository.",
+      );
+    const choice = await select({
+      message: "Git repository for this app",
+      options: [
+        {
+          value: "standalone",
+          label: "Create a standalone repository",
+          hint: "Run git init here. Keep deployments separate from the parent repository.",
+        },
+        {
+          value: "parent",
+          label: `Use ${basename(repo)}`,
+          hint:
+            "Use the parent repository. Track the app and set its Vercel Root Directory to " +
+            relative(repo, context.cwd) +
+            ".",
+        },
+        {
+          value: "skip",
+          label: "Skip linking for now",
+          hint: "Keep local files and pause before connecting Git or Vercel.",
+        },
+      ],
+    });
+    if (choice === "skip") {
+      record(context, "vercel-link", "Link a Vercel project", "stopped");
+      return false;
+    }
+    if (choice === "standalone") {
+      const init = await run("git", ["init", "-q"], {
+        cwd: context.cwd,
+        timeoutMs: 15000,
+      });
+      repo = repositoryRoot(context.cwd);
+      if (init.code !== 0 || repo !== context.cwd)
+        throw new SetupError(
+          "Could not initialize a standalone Git repository.",
+        );
+    }
+  }
+  const subdirectory = repo && relative(repo, context.cwd);
   const action = await ask(context, {
     id: "vercel-link",
     title: "Link a Vercel project",
-    detail: `${signedIn}Creates or attaches the Vercel project ${context.projectName}. The database, the connectors, and the deployments all attach to this project, so the rest of the walkthrough depends on it.`,
+    detail: `${signedIn}Creates or links ${context.projectName} for your database, connectors and deployments.`,
+    aside:
+      repo && subdirectory
+        ? `Git deployments use the parent repository (${basename(repo)}). Set the Vercel Root Directory to ${subdirectory} for this app.`
+        : undefined,
     command: formatCommand("vercel", argv),
     canSkip: false,
   });
@@ -469,10 +674,18 @@ async function stepLink(context: StepContext): Promise<boolean> {
     record(context, "vercel-link", "Link a Vercel project", "skipped");
     return false;
   }
-  const result = await run("vercel", argv, {
-    cwd: context.cwd,
-    interactive: true,
-  });
+  // Some versions of link also pull credentials. Keep our approved sync separate.
+  const local = join(context.cwd, ".env.local");
+  const previous = existsSync(local) ? readFileSync(local, "utf8") : undefined;
+  const result = await runLink(context.cwd, argv, !context.assumeYes).finally(
+    () => {
+      if (
+        previous !== undefined &&
+        (!existsSync(local) || readFileSync(local, "utf8") !== previous)
+      )
+        atomicWrite(local, previous);
+    },
+  );
   const link = readProjectLink(context.cwd);
   if (result.code !== 0 || !link) {
     if (result.cancelled) {
@@ -492,10 +705,150 @@ async function stepLink(context: StepContext): Promise<boolean> {
     );
     return false;
   }
+  const issue = await withProgress(
+    "Verifying Vercel project and team",
+    projectIssue(context.cwd, link, false),
+  );
+  if (issue) throw new SetupError(issue);
+  context.progress?.bind(link);
   context.link = link;
   success(`Linked to ${link.projectName ?? link.projectId}`);
   record(context, "vercel-link", "Link a Vercel project", "done");
   return true;
+}
+
+// Waiting for the user is a resumable state, never a pending provider write.
+function handoff(context: StepContext, id: string, action: Handoff) {
+  context.stopped = true;
+  const planned = context.plan?.find(
+    (step) => step.id === id || step.id.startsWith(`${id}:`),
+  );
+  const title = planned?.title ?? id;
+  id = planned?.id ?? id;
+  info(title, action.instructions);
+  if (action.url) log(action.url);
+  context.outcomes.push({ id, title, status: "waiting", action });
+}
+
+async function marketplaceHandoff(
+  context: StepContext,
+  slug: "neon" | "stripe",
+  keys: string[],
+) {
+  const link = context.link;
+  if (!link) throw new SetupError("Verify the project link first.");
+  const id = slug === "neon" ? "neon" : "stripe-install";
+  const name = slug === "neon" ? "Neon" : "Stripe";
+  const project = link.projectName ?? context.projectName;
+  const status = await integrationStatus(context.cwd, link, slug);
+  const action: Handoff = {
+    kind: "browser",
+    url:
+      status === "absent"
+        ? `https://vercel.com/marketplace/${slug}`
+        : "https://vercel.com/dashboard",
+    instructions:
+      status === "absent"
+        ? `Choose the linked team, review ${name} terms and ${slug === "stripe" ? "choose a sandbox" : "choose your plan"}. Connect it to ${project} with Development enabled.`
+        : `Check the ${name} connection for ${project} and enable Development. Verify existing resources before creating another.`,
+    check: `development:${keys.join("|")}`,
+    project,
+    teamId: link.orgId,
+  };
+  if (context.agent?.open && action.url) {
+    context.agent.open = false;
+    action.browserOpened = await openBrowser(context.cwd, action.url);
+    if (!action.browserOpened) return handoff(context, id, action);
+  }
+  if (context.agent?.wait) {
+    info(name, action.instructions);
+    // Wait for one decision only. The next provider gets a fresh handoff.
+    context.agent.wait = false;
+    const deadline = Date.now() + 300_000;
+    const progress = spinner(`Waiting for ${name} in Development`);
+    try {
+      while (Date.now() < deadline) {
+        await delay(3000);
+        const current = readProjectLink(context.cwd);
+        if (
+          current?.projectId !== link.projectId ||
+          current.orgId !== link.orgId
+        )
+          throw new SetupError("The project link changed while waiting.");
+        const found = await checkedKeys(context, "development");
+        if (keys.some((key) => found.includes(key))) {
+          const issue = await projectIssue(context.cwd, link, false);
+          if (issue) throw new SetupError(issue);
+          record(context, id, name, "done");
+          return;
+        }
+      }
+    } finally {
+      progress.stop(`Finished checking ${name}`, "plain");
+    }
+  }
+  handoff(context, id, action);
+}
+
+async function checkedKeys(context: StepContext, environment: string) {
+  const { keys, result } = await listEnv(context.cwd, environment);
+  if (result.code !== 0)
+    throw new SetupError(
+      "Cannot verify the " +
+        environment +
+        " variables. Check Vercel access and retry.",
+    );
+  return keys;
+}
+
+async function hasDevelopmentConnection(
+  context: StepContext,
+  slug: string,
+  label: string,
+  keys: string[],
+) {
+  const variables = await checkedKeys(context, "development");
+  if (keys.some((key) => variables.includes(key))) return true;
+  // The agent's Marketplace handoff checks existing resources separately.
+  if (context.agent) return false;
+  const status = await integrationStatus(context.cwd, context.link, slug);
+  if (status === "unknown")
+    throw new SetupError(
+      `Could not verify existing ${label} resources. Check Vercel Marketplace and retry.`,
+    );
+  if (status === "connected")
+    throw new SetupError(
+      `${label} is already connected. Enable Development and check its environment variables in Vercel.`,
+    );
+  return false;
+}
+
+async function integrationVisible(context: StepContext, keys: string[]) {
+  for (let i = 0; i < 4; i++) {
+    if (i) await delay(500 * 2 ** i);
+    if (
+      (await checkedKeys(context, "development")).some((key) =>
+        keys.includes(key),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+function beginWrite(context: StepContext, id: string, label: string) {
+  const previous = context.progress?.data.steps[id];
+  if (previous === "done" || previous === "already")
+    context.progress?.start(id);
+
+  if (context.progress?.data.pending.includes(id)) {
+    throw new SetupError(
+      "A previous " +
+        label +
+        " attempt was interrupted. Verify the resource before retrying. Run ai-startup doctor for details.",
+    );
+  }
+  context.progress?.start(id);
 }
 
 async function stepNeon(context: StepContext): Promise<void> {
@@ -507,22 +860,29 @@ async function stepNeon(context: StepContext): Promise<void> {
     "neon",
     "--name",
     context.projectName,
+    // The next step pulls Development once, preserving local secrets.
+    "--no-env-pull",
     ...scopeArgs(context.link),
   ];
   // A re-run must not open the Marketplace flow for a second database.
+  const keys = ["DATABASE_URL", "APP_DATABASE_URL"];
   if (!context.dryRun) {
-    const { keys } = await listEnv(context.cwd, "development");
-    if (keys.includes("DATABASE_URL")) {
-      success("Neon: DATABASE_URL is already on this project");
+    const connected = await withProgress(
+      "Checking for an existing database",
+      hasDevelopmentConnection(context, "neon", "Neon", keys),
+    );
+    if (connected) {
+      success("Database already connected");
       record(context, "neon", "Provision Neon", "already");
       return;
     }
+    if (context.agent) return marketplaceHandoff(context, "neon", keys);
   }
   const action = await ask(context, {
     id: "neon",
     title: "Provision a Neon Postgres database",
     detail:
-      "Opens the Vercel Marketplace flow in your browser. You accept the provider terms and pick the plan; this CLI does not accept them for you. Afterwards, enable the Development environment on the connection so local work has credentials.",
+      "Choose a plan and accept the terms in Vercel Marketplace. Enable Development on the connection for local access.",
     command: formatCommand("vercel", argv),
     canSkip: true,
   });
@@ -540,6 +900,7 @@ async function stepNeon(context: StepContext): Promise<void> {
     record(context, "neon", "Provision Neon", "skipped");
     return;
   }
+  beginWrite(context, "neon", "Neon provisioning");
   const result = await run("vercel", argv, {
     cwd: context.cwd,
     interactive: true,
@@ -565,36 +926,31 @@ async function stepNeon(context: StepContext): Promise<void> {
     );
     return;
   }
-  success("Neon integration step completed");
+  if (
+    !(await withProgress(
+      "Verifying the Neon connection in Development",
+      integrationVisible(context, keys),
+    ))
+  )
+    throw new SetupError(
+      "Neon installation returned, but Development has no database URL yet. Check the connection and resume setup.",
+    );
+  success("Neon connected");
   record(context, "neon", "Provision Neon", "done");
 }
 
-// The local webhook secret comes from `stripe listen`, which is different from
-// the hosted endpoint's secret stored on Vercel, so it stays local too.
-const LOCAL_ONLY_KEYS = new Set([
-  "BETTER_AUTH_SECRET",
-  "BETTER_AUTH_URL",
-  "STRIPE_WEBHOOK_SECRET",
-]);
-
-/**
- * Pulls Vercel's development values without destroying the locally generated
- * secret. `vercel env pull` overwrites the file, so the local-only keys are
- * read first and merged back.
- */
 async function stepPullEnv(context: StepContext): Promise<void> {
-  const envPath = join(context.cwd, ".env.local");
   const action = await ask(context, {
     id: "env-pull",
     title: "Pull development environment variables",
-    detail:
-      "Writes the database connection strings into .env.local. Values are never printed. Your locally generated auth secret is preserved.",
+    detail: "Updates .env.local and keeps your local auth secret.",
     command: formatCommand("vercel", [
       "env",
       "pull",
       ".env.local",
       "--environment",
       "development",
+      "--yes",
       ...scopeArgs(context.link),
     ]),
     canSkip: true,
@@ -608,84 +964,189 @@ async function stepPullEnv(context: StepContext): Promise<void> {
     return;
   }
 
-  const preserved = new Map<string, string>();
-  if (existsSync(envPath)) {
-    for (const rawLine of readFileSync(envPath, "utf8").split("\n")) {
-      const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(rawLine);
-      if (match?.[1] && LOCAL_ONLY_KEYS.has(match[1])) {
-        preserved.set(match[1], match[2] ?? "");
-      }
-    }
-  }
-
   const progress = spinner("Pulling development environment");
-  const result = await pullEnv(context.cwd, context.link, "development");
-  if (result.code !== 0) {
-    progress.stop("Could not pull environment variables", "failure");
-    log(
-      "If Vercel reports no variables for Development, enable that environment on the Neon connection and run this step again.",
+  const count = await syncDevelopment(context.cwd, context.link);
+  if (!count) {
+    progress.stop(
+      "Could not verify the pull. Kept .env.local unchanged.",
+      "failure",
     );
-    record(context, "env-pull", "Pull environment variables", "failed");
+    record(
+      context,
+      "env-pull",
+      "Pull environment variables",
+      "failed",
+      "Check Vercel Development variables",
+    );
     return;
   }
-
-  const pulled = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-  const missing = [...preserved].filter(
-    ([key]) => !new RegExp(`^${key}=`, "m").test(pulled),
-  );
-  if (missing.length > 0) {
-    writeFileSync(
-      envPath,
-      `${pulled.trimEnd()}\n\n# Restored by ai-startup: these stay local and are not uploaded.\n${missing
-        .map(([key, value]) => `${key}=${value}`)
-        .join("\n")}\n`,
-      { encoding: "utf8", mode: 0o600 },
-    );
-  }
-  const keys = [...pulled.matchAll(/^([A-Z][A-Z0-9_]*)=/gm)].map(
-    (match) => match[1] as string,
-  );
-  progress.stop(`Pulled ${keys.length} variables into .env.local`);
-  if (!keys.includes("DATABASE_URL")) {
-    warn(
-      "DATABASE_URL is still missing.",
-      "The Neon connection probably has Development disabled. Enable it in the Vercel dashboard, then re-run `npx ai-startup setup`.",
-    );
-  }
-  record(context, "env-pull", "Pull environment variables", "done");
+  progress.stop(`Pulled ${count} variables into .env.local`);
+  const source = `${count} variables from Vercel Development. This can include other project integrations. Local secrets preserved.`;
+  record(context, "env-pull", "Pull environment variables", "done", source);
 }
 
 async function stepDbPush(
   context: StepContext,
   packageManager: string,
 ): Promise<void> {
-  // drizzle-kit connects before it prints anything useful, so without a
-  // database URL it fails with a driver error that reads like a broken schema.
-  // The real state is simpler: there is nothing to apply to yet.
-  const envPath = join(context.cwd, ".env.local");
-  const hasDatabaseUrl =
-    existsSync(envPath) &&
-    /^DATABASE_URL=.+/m.test(readFileSync(envPath, "utf8"));
-  if (!hasDatabaseUrl && !context.dryRun) {
-    skipped(
-      "Skipped applying the schema: DATABASE_URL is not set in .env.local.",
-      "Provision or connect a database first, pull the Development environment, then re-run `npx ai-startup setup`.",
+  const env = readLocalEnv(context.cwd);
+  // Older generated apps do not have the token loader for Drizzle Kit.
+  const supportsOidc = existsSync(
+    join(context.cwd, "scripts/drizzle-neon.mjs"),
+  );
+  let issue = databaseIssue(env, supportsOidc);
+  if (
+    !supportsOidc &&
+    issue?.includes("OIDC") &&
+    !context.assumeYes &&
+    !context.dryRun &&
+    isInteractive() &&
+    !env.APP_DATABASE_URL &&
+    !env.APP_DATABASE_URL_UNPOOLED
+  ) {
+    heading("Connect a password-enabled Neon role");
+    if (env.NEON_PROJECT_ID && /^[a-z0-9-]+$/.test(env.NEON_PROJECT_ID))
+      log(`https://console.neon.tech/app/projects/${env.NEON_PROJECT_ID}`);
+    log(
+      "The integration supplied an OIDC-only URL. In Neon, open Roles and add a password-enabled role for this app. In Connect, choose that role and copy the development connection string. It stays in .env.local. Leave blank to stop.",
     );
-    record(
-      context,
-      "db-push",
-      "Apply database schema",
-      "skipped",
-      "DATABASE_URL missing",
-    );
+    const value = await text({
+      message: "Development connection string (hidden)",
+      secret: true,
+      validate: neonConnectionProblem,
+    });
+    if (value) {
+      writeLocalEnv(context.cwd, "APP_DATABASE_URL", value);
+      issue = databaseIssue(readLocalEnv(context.cwd), supportsOidc);
+    } else {
+      record(context, "db-push", "Apply database schema", "stopped");
+      return;
+    }
+  }
+  if (issue && !context.dryRun) {
+    if (issue === "DATABASE_URL missing") {
+      skipped(
+        issue,
+        "Connect a database and pull the Development environment.",
+      );
+      record(context, "db-push", "Apply database schema", "skipped", issue);
+      return;
+    }
+    failure(issue);
+    record(context, "db-push", "Apply database schema", "failed", issue);
     return;
   }
+  const verify = !context.dryRun && hasProbe(context.cwd);
+  const rollbackHint = "Refresh the Development connection and retry setup.";
+  if (
+    !context.dryRun &&
+    context.link &&
+    context.outcomes.some(
+      (step) => step.id === "env-pull" && step.status === "skipped",
+    )
+  ) {
+    if (
+      context.assumeYes ||
+      !(await confirm({
+        message:
+          "Use the existing local database settings without refreshing them?",
+        initialValue: false,
+      }))
+    ) {
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "blocked",
+        rollbackHint,
+      );
+      return;
+    }
+  }
+  const previous = context.progress?.data;
+  const version = verify ? schemaVersion(context.cwd) : undefined;
+  if (verify) {
+    const checking = spinner("Checking development database");
+    let result = await probeDatabase(context.cwd, readLocalEnv(context.cwd));
+    if (
+      result === "auth" &&
+      context.outcomes.some(
+        (step) => step.id === "env-pull" && step.status === "done",
+      )
+    ) {
+      checking.update("Refreshing Development credentials");
+      if (await syncDevelopment(context.cwd, context.link))
+        result = await probeDatabase(context.cwd, readLocalEnv(context.cwd));
+    }
+    if (["auth", "error", "unavailable"].includes(result)) {
+      checking.stop(probeHint[result], "failure");
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "failed",
+        probeHint[result],
+      );
+      return;
+    }
+    if (
+      result === "ready" &&
+      previous?.schema === version &&
+      !previous?.pending.includes("db-push")
+    ) {
+      checking.stop("Database schema verified");
+      record(context, "db-push", "Apply database schema", "already");
+      return;
+    }
+    checking.stop(
+      result === "ready" ? "Database reachable" : probeHint[result],
+    );
+    if (result === "partial" && context.assumeYes) {
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "blocked",
+        "Partial schema. Review it in interactive setup.",
+      );
+      return;
+    }
+  }
+  if (previous?.pending.includes("db-push")) {
+    warn(
+      "A previous schema change may have been interrupted. Review the database before retrying.",
+    );
+    if (
+      context.assumeYes ||
+      !(await confirm({
+        message: "Reviewed the database and ready to retry?",
+        initialValue: false,
+      }))
+    ) {
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "blocked",
+        "Review the previous SQL changes",
+      );
+      return;
+    }
+  }
+  const args =
+    packageManager === "pnpm"
+      ? ["--silent", "run", "db:push"]
+      : ["run", "db:push"];
+  const checked = readLocalEnv(context.cwd);
   const action = await ask(context, {
     id: "db-push",
     title: "Apply the schema to your development database",
     detail:
-      "drizzle-kit prints the SQL and applies it; it stops to ask only before statements that drop or truncate data. This is a direct schema change, not a versioned migration. Never point it at production.",
-    command: `${packageManager} run db:push`,
+      "Drizzle shows and runs SQL. Use a disposable development database only.",
+    aside: env.APP_DATABASE_URL
+      ? "Using your APP_DATABASE_URL override. Check that it points to Development."
+      : undefined,
+    command: formatCommand(packageManager, args),
     canSkip: true,
   });
   if (action === "quit") {
@@ -696,11 +1157,39 @@ async function stepDbPush(
     record(context, "db-push", "Apply database schema", "skipped");
     return;
   }
-  const result = await run(packageManager, ["run", "db:push"], {
+  const settings = databaseEnvironment(checked);
+  if (
+    JSON.stringify(settings) !==
+    JSON.stringify(databaseEnvironment(readLocalEnv(context.cwd)))
+  ) {
+    record(
+      context,
+      "db-push",
+      "Apply database schema",
+      "blocked",
+      "Database settings changed during confirmation. Run setup again.",
+    );
+    return;
+  }
+  context.progress?.start("db-push");
+  const result = await run(packageManager, args, {
+    env: settings,
     cwd: context.cwd,
-    interactive: true,
+    interactive: !context.agent,
+    timeoutMs: context.agent ? 180000 : undefined,
   });
   if (result.code !== 0) {
+    if (supportsOidc && result.code === 78) {
+      context.progress?.clear("db-push");
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "failed",
+        "Token failed before SQL ran",
+      );
+      return;
+    }
     if (result.cancelled) {
       // drizzle-kit only pauses before data-loss statements, so a cancel may
       // land after some statements were applied.
@@ -722,7 +1211,24 @@ async function stepDbPush(
     );
     return;
   }
-  success("Schema applied");
+  if (verify) {
+    const result = await withProgress(
+      "Verifying the database schema",
+      probeDatabase(context.cwd, readLocalEnv(context.cwd)),
+    );
+    if (result !== "ready") {
+      record(
+        context,
+        "db-push",
+        "Verify database schema",
+        "failed",
+        probeHint[result],
+      );
+      return;
+    }
+    if (previous) previous.schema = version;
+  }
+  success(verify ? "Database schema verified" : "Schema applied");
   record(context, "db-push", "Apply database schema", "done");
 }
 
@@ -918,7 +1424,7 @@ async function stepGatewayModels(
   if (!credential) {
     skipped(
       "Skipped: .env.local has neither AI_GATEWAY_API_KEY nor VERCEL_OIDC_TOKEN.",
-      "Link the project and pull the environment, or add a key, then re-run `npx ai-startup setup`.",
+      "Link the project and refresh Development credentials before resuming setup.",
     );
     record(context, id, title, "skipped", "no AI Gateway credential");
     return;
@@ -978,10 +1484,19 @@ async function stepGatewayModels(
 
   if (blockedFallbacks.length > 0) {
     progress.stop(`AI Gateway can serve ${primary.id}`, "warn");
-    log(
-      `These fallbacks are not available to this team, so if ${primary.id} is down the assistant has nothing to fall back to: ${blockedFallbacks.map(describeVerdict).join(", ")}. Remove them from agent/agent.ts or buy AI Gateway credits.`,
+
+    record(
+      context,
+      id,
+      title,
+      "done",
+      `Primary ${primary.id} available. Unavailable fallbacks: ${blockedFallbacks.map(describeVerdict).join(", ")}. Choose available fallbacks in agent/agent.ts or review AI Gateway access.`,
     );
-    record(context, id, title, "done", "fallbacks unavailable");
+    const outcome = context.outcomes.at(-1);
+    if (outcome) {
+      outcome.warning = "fallbacks-unavailable";
+      if (outcome.detail) log(outcome.detail);
+    }
     return;
   }
   progress.stop(
@@ -1011,8 +1526,12 @@ export async function stepConnectors(
 
   let existing: Connector[] = [];
   if (!context.dryRun) {
+    const progress = spinner(
+      "Checking existing Vercel connectors across all team projects",
+    );
     const listing = await listConnectors(context.cwd, context.link);
     if (!listing.connectors) {
+      progress.stop("Could not check existing connectors", "failure");
       // Without the team's real list every connector looks missing, and
       // creating them all again fails with a 409 or makes duplicates.
       failure(
@@ -1020,7 +1539,7 @@ export async function stepConnectors(
         "Re-run setup once `vercel connect list --all-projects` works.",
       );
       const output = `${listing.result.stdout}\n${listing.result.stderr}`;
-      log(output.trim().split("\n").slice(-4).join("\n"));
+      if (!context.agent) log(output.trim().split("\n").slice(-4).join("\n"));
       for (const id of state.connections) {
         const connection = connectionCatalog[id];
         if (!connection) continue;
@@ -1034,6 +1553,7 @@ export async function stepConnectors(
       }
       return;
     }
+    progress.stop("Checked existing Vercel connectors");
     existing = listing.connectors;
   }
 
@@ -1045,7 +1565,7 @@ export async function stepConnectors(
     const expected =
       readCatalogConnectorUid(context.cwd, id) ?? `${id}/${state.connectName}`;
     const found = existing.find((connector) => connector.uid === expected);
-    let uid: string | null = found?.uid ?? null;
+    const uid: string | null = found?.uid ?? null;
     if (found) {
       if (context.link && found.projectIds.includes(context.link.projectId)) {
         success(`${connection.name}: connector ${expected} is attached`);
@@ -1053,6 +1573,12 @@ export async function stepConnectors(
           context,
           `connect:${id}`,
           `Connector for ${connection.name}`,
+          "already",
+        );
+        record(
+          context,
+          `attach:${id}`,
+          `Attach ${connection.name} connector`,
           "already",
         );
         continue;
@@ -1130,7 +1656,8 @@ async function attachConnector(
   });
   if (result.code !== 0) {
     progress.stop(`Could not attach ${uid}`, "failure");
-    log(result.stderr.trim().split("\n").slice(-4).join("\n"));
+    if (!context.agent)
+      log(result.stderr.trim().split("\n").slice(-4).join("\n"));
     record(
       context,
       `attach:${connection.id}`,
@@ -1181,7 +1708,10 @@ async function createdConnectorUid(
   expected: string,
   before: ReadonlySet<string> | null,
 ): Promise<string | null> {
-  const { connectors } = await listConnectors(context.cwd, context.link);
+  const { connectors } = await withProgress(
+    `Verifying the ${service} connector`,
+    listConnectors(context.cwd, context.link),
+  );
   const forService = (connectors ?? [])
     .map((connector) => connector.uid)
     .filter((uid) => uid.startsWith(`${service}/`));
@@ -1215,7 +1745,23 @@ async function createConnector(
 
   // Non-interactive runs have nobody to ask for a client secret, and a
   // connector created without one is worse than no connector.
-  if (!context.dryRun && context.assumeYes && connection.byoOAuth) {
+  if (!context.dryRun && connection.byoOAuth && context.agent) {
+    dataFile = context.agent.oauthFile;
+    if (!dataFile) {
+      handoff(context, `connect:${connection.id}`, {
+        kind: "browser",
+        url: connection.oauthDocsUrl,
+        instructions: `Register a ${connection.name} OAuth client with redirect ${CONNECT_REDIRECT_URI}. Save the clientId/clientSecret JSON outside the project and share only the file location.`,
+      });
+      return null;
+    }
+  }
+  if (
+    !context.dryRun &&
+    context.assumeYes &&
+    connection.byoOAuth &&
+    !dataFile
+  ) {
     skipped(
       `Skipped ${connection.name}`,
       "It needs a value only you can supply. SETUP.md has the command.",
@@ -1230,7 +1776,7 @@ async function createConnector(
     return null;
   }
 
-  if (!context.dryRun && connection.byoOAuth) {
+  if (!context.dryRun && connection.byoOAuth && !dataFile) {
     const answer = await select({
       message: `Do you have an OAuth client JSON file for ${connection.name}?`,
       options: [
@@ -1254,7 +1800,7 @@ async function createConnector(
     }
     dataFile = await text({
       message: `Path to the ${connection.name} OAuth client JSON`,
-      placeholder: `./${connection.id}-oauth.json`,
+      placeholder: `../${connection.id}-oauth.json`,
       validate: (value) =>
         existsSync(join(context.cwd, value)) || existsSync(value)
           ? undefined
@@ -1267,7 +1813,7 @@ async function createConnector(
       dataFile:
         dataFile ??
         (context.dryRun && connection.byoOAuth
-          ? `./${connection.id}-oauth.json`
+          ? `../${connection.id}-oauth.json`
           : undefined),
     }),
     ...scopeArgs(context.link),
@@ -1307,6 +1853,13 @@ async function createConnector(
       `Connector for ${connection.name}`,
       "skipped",
     );
+    if (context.dryRun)
+      record(
+        context,
+        `attach:${connection.id}`,
+        `Attach ${connection.name} connector`,
+        "skipped",
+      );
     return null;
   }
 
@@ -1319,7 +1872,8 @@ async function createConnector(
     `${connection.id}/${connectName}`;
   let result = await run("vercel", argv, {
     cwd: context.cwd,
-    interactive: true,
+    interactive: !context.agent,
+    timeoutMs: context.agent ? 300000 : undefined,
     capture: true,
   });
   // The CLI can keep waiting on a browser flow that already finished, so a
@@ -1515,12 +2069,19 @@ async function stepMarketplaceInstall(
     ...scopeArgs(context.link),
   ];
   if (!context.dryRun) {
-    const { keys } = await listEnv(context.cwd, "development");
-    if (keys.includes(install.key)) {
+    const connected = await withProgress(
+      `Checking for an existing ${install.name} connection`,
+      hasDevelopmentConnection(context, install.slug, install.name, [
+        install.key,
+      ]),
+    );
+    if (connected) {
       success(`${install.name}: ${install.key} is already on this project`);
       record(context, install.id, title, "already");
       return;
     }
+    if (context.agent)
+      return marketplaceHandoff(context, "stripe", [install.key]);
   }
   const action = await ask(context, {
     id: install.id,
@@ -1540,6 +2101,7 @@ async function stepMarketplaceInstall(
     record(context, install.id, title, "skipped");
     return;
   }
+  beginWrite(context, install.id, install.name);
   const result = await run("vercel", argv, {
     cwd: context.cwd,
     interactive: true,
@@ -1565,6 +2127,17 @@ async function stepMarketplaceInstall(
     );
     return;
   }
+  if (
+    !(await withProgress(
+      `Verifying the ${install.name} connection in Development`,
+      integrationVisible(context, [install.key]),
+    ))
+  )
+    throw new SetupError(
+      "Check the " +
+        install.name +
+        " connection for Development before resuming.",
+    );
   success(`${install.name} integration step completed`);
   record(context, install.id, title, "done");
 }
@@ -1580,6 +2153,13 @@ async function ensureStripeCli(
   stepTitle: string,
 ): Promise<boolean> {
   if (stripeInstalled()) return true;
+  if (context.agent) {
+    handoff(context, stepId, {
+      kind: "agent",
+      instructions: "Make the Stripe CLI available on PATH before resuming.",
+    });
+    return false;
+  }
   const [command, argv] = globalInstall(packageManager, "@stripe/cli");
   warn("The Stripe CLI is not on your PATH.");
   log(
@@ -1636,7 +2216,7 @@ function stripeKey(context: StepContext, stepId: string, stepTitle: string) {
   if (!context.dryRun) {
     skipped(
       `Skipped: STRIPE_SECRET_KEY is ${key ? "not a Stripe secret key" : "not set in .env.local"}.`,
-      "Connect Stripe and pull the Development environment first, then re-run `npx ai-startup setup`.",
+      "Connect Stripe and refresh Development credentials before resuming setup.",
     );
   }
   record(context, stepId, stepTitle, "skipped", "STRIPE_SECRET_KEY missing");
@@ -1645,8 +2225,7 @@ function stripeKey(context: StepContext, stepId: string, stepTitle: string) {
 
 function stripeFailed(result: RunResult, what: string) {
   failure(`\`stripe ${what}\` exited non-zero.`);
-  const tail = result.stderr.trim().split("\n").slice(-4).join("\n");
-  if (tail) log(tail);
+  if (result.cancelled) warn("Stripe request cancelled.");
 }
 
 async function stepStripeCatalog(
@@ -1683,12 +2262,23 @@ async function stepStripeCatalog(
         return;
       }
     }
-    record(context, id, title, "skipped");
+    for (const step of context.plan ?? []) {
+      if (step.id.startsWith(`${id}:`))
+        record(context, step.id, step.title, "skipped");
+    }
     return;
   }
   const key = stripeKey(context, id, title);
   if (!key) return;
   if (keyMode(key) === "live") {
+    if (context.agent && !context.agent.allowLiveStripe) {
+      handoff(context, id, {
+        kind: "approval",
+        instructions:
+          "Live Stripe account detected. Confirm creating real products, prices and webhooks before continuing.",
+      });
+      return;
+    }
     warn(
       "STRIPE_SECRET_KEY is a live key.",
       "These products and prices will be created on your real Stripe account and can be sold immediately.",
@@ -1721,6 +2311,14 @@ async function stepStripeCatalog(
       record(context, id, title, "failed", tier.id);
       return;
     }
+    const data = parseStripeJson(lookup.stdout)?.data;
+    if (
+      !Array.isArray(data) ||
+      (data.length && !firstListedId(lookup.stdout))
+    ) {
+      progress.stop("Could not read the Stripe price list", "failure");
+      throw new SetupError("Could not verify existing Stripe prices.");
+    }
     const existing = firstListedId(lookup.stdout);
     if (existing) {
       progress.stop(
@@ -1730,6 +2328,7 @@ async function stepStripeCatalog(
       continue;
     }
     progress.update(`${tier.name}: creating product`);
+    beginWrite(context, `${id}:${tier.id}`, `${tier.name} price`);
     const product = await run("stripe", productCreateArgv(tier), {
       cwd: context.cwd,
       env,
@@ -1753,7 +2352,7 @@ async function stepStripeCatalog(
       progress.stop(`${tier.name}: price was not created`, "failure");
       stripeFailed(price, "prices create");
       log(
-        `Product ${productId} exists without a price. Re-running this step creates the price; delete the product in Stripe if you would rather start over.`,
+        `Product ${productId} exists without a price. Check the product in Stripe before trying again.`,
       );
       record(context, `${id}:${tier.id}`, `${tier.name} price`, "failed");
       return;
@@ -1814,11 +2413,26 @@ async function stepStripeWebhook(
         return;
       }
     }
-    record(context, id, title, "skipped");
+    for (const step of context.plan ?? []) {
+      if (step.id.startsWith(`${id}:`))
+        record(context, step.id, step.title, "skipped");
+    }
     return;
   }
   const key = stripeKey(context, id, title);
   if (!key) return;
+  if (
+    context.agent &&
+    keyMode(key) === "live" &&
+    !context.agent.allowLiveStripe
+  ) {
+    handoff(context, id, {
+      kind: "approval",
+      instructions:
+        "Confirm changes to live Stripe webhooks before continuing.",
+    });
+    return;
+  }
   const action = context.assumeYes
     ? "run"
     : await stepAction({ message: "Run this step?", canSkip: true });
@@ -1858,7 +2472,10 @@ async function stepStripeWebhook(
 
   if (!deploys || !context.link) return;
 
-  const { keys } = await listEnv(context.cwd, "production");
+  const keys = await withProgress(
+    "Checking Stripe webhook settings",
+    checkedKeys(context, "production"),
+  );
   if (keys.includes("STRIPE_WEBHOOK_SECRET")) {
     success("Stripe: STRIPE_WEBHOOK_SECRET is already set for Production");
     record(context, `${id}:hosted`, "Hosted webhook endpoint", "already");
@@ -1868,12 +2485,19 @@ async function stepStripeWebhook(
   // can be registered before the first deployment. Stripe accepts a URL that is
   // not yet live. Only when the lookup fails is the user asked; the
   // `<project>.vercel.app` guess is a default to confirm, not a fact.
-  const domain = await productionDomain(context.cwd, context.link);
+  const domain = await withProgress(
+    "Looking up the production domain",
+    productionDomain(context.cwd, context.link),
+  );
   let origin: string;
   if (domain) {
     origin = `https://${domain}`;
     log(`Production domain of the linked project: ${domain}`);
   } else {
+    if (context.agent)
+      throw new SetupError(
+        "Verify the production domain in Vercel before registering a Stripe endpoint.",
+      );
     const fallback = `https://${context.link.projectName ?? "your-app"}.vercel.app`;
     const answer = context.assumeYes
       ? fallback
@@ -1893,6 +2517,7 @@ async function stepStripeWebhook(
   log(`Registers the hosted endpoint at ${url}.`);
   printCommand(formatCommand("stripe", argv));
   const progress = spinner("Registering the hosted webhook endpoint");
+  beginWrite(context, `${id}:hosted`, "Stripe webhook");
   const created = await run("stripe", argv, {
     cwd: context.cwd,
     env,
@@ -1946,10 +2571,13 @@ async function stepUploadEnv(context: StepContext): Promise<void> {
   // only environments without one get a fresh value.
   let environments = ["preview", "production"];
   if (!context.dryRun) {
-    const present = await Promise.all(
-      environments.map(async (environment) =>
-        (await listEnv(context.cwd, environment)).keys.includes(
-          "BETTER_AUTH_SECRET",
+    const present = await withProgress(
+      "Checking Preview and Production secrets",
+      Promise.all(
+        environments.map(async (environment) =>
+          (await checkedKeys(context, environment)).includes(
+            "BETTER_AUTH_SECRET",
+          ),
         ),
       ),
     );
@@ -1964,10 +2592,12 @@ async function stepUploadEnv(context: StepContext): Promise<void> {
     id: "env-upload",
     title: "Store deployment secrets on Vercel",
     detail:
-      "Generates a fresh BETTER_AUTH_SECRET for Preview and for Production and pipes each to Vercel. Your local secret is not uploaded, and no value is printed. BETTER_AUTH_URL is deliberately left unset so the app uses the platform hostname.",
-    command: formatCommand(
-      "vercel",
-      envAddArgv("BETTER_AUTH_SECRET", "preview", true, context.link),
+      "Creates separate BETTER_AUTH_SECRET values for Preview and Production. Your local secret stays private. BETTER_AUTH_URL defaults to the platform hostname.",
+    command: environments.map((environment) =>
+      formatCommand(
+        "vercel",
+        envAddArgv("BETTER_AUTH_SECRET", environment, true, context.link),
+      ),
     ),
     canSkip: true,
   });
@@ -2007,20 +2637,93 @@ async function stepUploadEnv(context: StepContext): Promise<void> {
 }
 
 async function stepDeploy(context: StepContext): Promise<void> {
+  const previous = context.progress?.data.deployment;
+  if (previous && context.link) {
+    const target = await withProgress(
+      "Verifying the previous deployment",
+      deploymentTarget(context.cwd, context.link, previous),
+    );
+    if (target) {
+      success(`Deployment verified · https://${previous}`);
+      record(
+        context,
+        "deploy",
+        "Deploy to Vercel",
+        "already",
+        `https://${previous}`,
+      );
+      const outcome = context.outcomes.at(-1);
+      if (outcome) outcome.target = target;
+      return;
+    }
+    context.progress?.start("deploy");
+    throw new SetupError(
+      "Cannot verify the previous deployment. Check it in Vercel before redeploying.",
+    );
+  }
+  // Vercel can promote a first deployment directly to Production.
+  if (!context.dryRun) {
+    const env = readLocalEnv(context.cwd);
+    for (const environment of ["preview", "production"]) {
+      const { keys, result } = await withProgress(
+        `Checking the ${environment} database settings`,
+        listEnv(context.cwd, environment),
+      );
+      const issue =
+        result.code === 0
+          ? deploymentDatabaseIssue(env, keys, environment)
+          : `Could not verify database configuration in Vercel ${environment}.`;
+      if (
+        issue &&
+        result.code === 0 &&
+        env.APP_DATABASE_URL &&
+        !context.assumeYes &&
+        isInteractive()
+      ) {
+        log(
+          `Vercel ${environment} needs APP_DATABASE_URL. Paste the connection string for its migrated branch to save it as a sensitive variable. Leave blank to stop.`,
+        );
+        const value = await text({
+          message: `${environment} connection string (hidden)`,
+          secret: true,
+          validate: neonConnectionProblem,
+        });
+        if (
+          value &&
+          (
+            await addEnv(
+              context.cwd,
+              context.link,
+              "APP_DATABASE_URL",
+              value,
+              environment,
+              true,
+            )
+          ).code === 0
+        )
+          continue;
+      }
+      if (issue) {
+        failure(issue);
+        record(context, "deploy", "Deploy to Vercel", "failed", issue);
+        return;
+      }
+    }
+  }
   const action = await ask(context, {
     id: "deploy",
-    title: "Deploy a preview",
+    title: "Deploy to Vercel",
     detail:
-      "A brand-new Vercel project makes its first deployment Production even without --prod, so this one lands on the project's production domain and every later run is a preview. Click through it before you point anyone at it.",
+      "Vercel can send a first deployment to Production. Later runs create previews.",
     command: formatCommand("vercel", ["deploy", ...scopeArgs(context.link)]),
     canSkip: true,
   });
   if (action === "quit") {
-    record(context, "deploy", "Deploy a preview", "stopped");
+    record(context, "deploy", "Deploy to Vercel", "stopped");
     return;
   }
   if (action === "skip" || context.dryRun) {
-    record(context, "deploy", "Deploy a preview", "skipped");
+    record(context, "deploy", "Deploy to Vercel", "skipped");
     return;
   }
 
@@ -2034,11 +2737,27 @@ async function stepDeploy(context: StepContext): Promise<void> {
     },
   );
   if (dry.code !== 0) {
-    inventory.stop("Could not compute the upload inventory", "warn");
+    inventory.stop("Could not compute the upload inventory", "failure");
+    record(
+      context,
+      "deploy",
+      "Deploy to Vercel",
+      "blocked",
+      "Upload inventory unavailable",
+    );
+    return;
   } else {
     const leaked = uploadedEnvFiles(dry.stdout);
     if (leaked === null) {
-      inventory.stop("Could not read the upload inventory", "warn");
+      inventory.stop("Could not read the upload inventory", "failure");
+      record(
+        context,
+        "deploy",
+        "Deploy to Vercel",
+        "blocked",
+        "Unrecognized upload inventory",
+      );
+      return;
     } else if (leaked.length > 0) {
       inventory.stop("Refusing to deploy", "failure");
       failure(
@@ -2048,7 +2767,7 @@ async function stepDeploy(context: StepContext): Promise<void> {
       record(
         context,
         "deploy",
-        "Deploy a preview",
+        "Deploy to Vercel",
         "failed",
         "env file in inventory",
       );
@@ -2058,6 +2777,7 @@ async function stepDeploy(context: StepContext): Promise<void> {
     }
   }
 
+  beginWrite(context, "deploy", "deployment");
   const progress = spinner("Deploying to Vercel (this takes a few minutes)");
   const result = await run("vercel", ["deploy", ...scopeArgs(context.link)], {
     cwd: context.cwd,
@@ -2065,13 +2785,47 @@ async function stepDeploy(context: StepContext): Promise<void> {
   });
   if (result.code !== 0) {
     progress.stop("Deployment failed", "failure");
-    log(result.stderr.trim().split("\n").slice(-8).join("\n"));
-    record(context, "deploy", "Deploy a preview", "failed");
+    log("Check the deployment in Vercel before retrying.");
+    record(
+      context,
+      "deploy",
+      "Deploy to Vercel",
+      "failed",
+      "Check Vercel, then run doctor --fix if no deployment was created",
+    );
     return;
   }
   const url = deploymentUrl(result.stdout);
-  progress.stop(url ? `Deployed: ${url}` : "Deployed");
-  record(context, "deploy", "Deploy a preview", "done", url ?? undefined);
+  if (!url) {
+    progress.stop("Check the deployment in Vercel", "warn");
+    record(
+      context,
+      "deploy",
+      "Deploy to Vercel",
+      "failed",
+      "No deployment URL returned",
+    );
+    return;
+  }
+  const host = new URL(url).hostname;
+  if (context.progress) context.progress.data.deployment = host;
+  const target =
+    context.link && (await deploymentTarget(context.cwd, context.link, host));
+  if (!target) {
+    progress.stop("Deployment submitted. Check its status in Vercel.", "warn");
+    record(
+      context,
+      "deploy",
+      "Verify deployment",
+      "blocked",
+      "Waiting for Vercel to confirm readiness",
+    );
+    return;
+  }
+  progress.stop(`Deployed · ${target} · ${url}`);
+  record(context, "deploy", "Deploy to Vercel", "done", url);
+  const outcome = context.outcomes.at(-1);
+  if (outcome) outcome.target = target;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2079,106 +2833,385 @@ async function stepDeploy(context: StepContext): Promise<void> {
 export async function runWalkthrough(
   options: WalkthroughOptions,
 ): Promise<StepOutcome[]> {
+  if (options.dryRun) return walk(options);
+  let release: (() => void) | undefined;
+  try {
+    release = lockSetup(options.state.root);
+    const progress = new Progress(options.state.root);
+    if (Object.keys(progress.data.steps).length && isInteractive())
+      info("Resuming setup. Checking completed steps.");
+    return await walk(options, progress);
+  } catch (error) {
+    if (error instanceof PromptCancelledError)
+      setupStep({
+        title: "Resume setup",
+        command: resumeCommand(options.state.root),
+      });
+    if (!(error instanceof SetupError)) throw error;
+    failure(error.message);
+    return [
+      { id: "setup", title: "Setup", status: "failed", detail: error.message },
+    ];
+  } finally {
+    release?.();
+  }
+}
+
+async function walk(options: WalkthroughOptions, progress?: Progress) {
   const context: StepContext = {
+    progress,
+    agent: options.agent && { ...options.agent },
     cwd: options.state.root,
     assumeYes: options.assumeYes,
     dryRun: options.dryRun,
     outcomes: [],
+    plan: setupPlan(
+      featureCatalog.filter((f) => options.state.features.includes(f.id)),
+      options.state.connections,
+      connectionCatalog,
+    ),
     projectName: options.state.projectName,
     stopped: false,
     link: null,
   };
 
+  if (context.agent && context.dryRun) {
+    return (context.plan ?? []).map(({ id, title }) => ({
+      id,
+      title,
+      status: "skipped" as const,
+      detail: "dry run",
+    }));
+  }
+  if (isInteractive() && !context.assumeYes) {
+    heading("Setup plan");
+    for (const step of context.plan ?? [])
+      bullet(
+        step.title +
+          (step.interactive
+            ? "  ·  Browser approval"
+            : step.id === "deploy"
+              ? "  ·  First deploy may go to Production"
+              : ""),
+      );
+  }
   if (options.dryRun) {
-    info(
-      "Dry run",
-      "Each step asks before continuing. Nothing is executed and nothing is provisioned.",
-    );
+    info("Dry run", "Preview only. No setup commands will run.");
   }
 
-  const ready = await stepPreflight(context, options.state.packageManager);
-  if (context.stopped || (!ready && !options.dryRun)) return context.outcomes;
+  try {
+    const ready = await stepPreflight(context, options.state.packageManager);
+    if (context.stopped || (!ready && !options.dryRun)) return context.outcomes;
 
-  const billing = options.state.features.includes("billing");
-  const deploys = options.state.features.includes("deploy");
+    const billing =
+      context.plan?.some((step) => step.id === "stripe-install") ?? false;
+    const deploys = context.plan?.some((step) => step.id === "deploy") ?? false;
 
-  const linked = await stepLink(context);
-  if (context.stopped) return context.outcomes;
+    const linked = await stepLink(context);
+    if (context.stopped || setupIncomplete(context.outcomes))
+      return context.outcomes;
+    const manager = options.state.packageManager;
+    if (
+      !context.dryRun &&
+      (linked || readLocalEnv(context.cwd).DATABASE_URL) &&
+      !dependenciesInstalled(context.cwd)
+    ) {
+      const action = options.skipInstall
+        ? "skip"
+        : await ask(context, {
+            id: "dependencies",
+            title: "Install missing dependencies",
+            command: formatCommand(manager, ["install"]),
+            canSkip: false,
+          });
+      if (action !== "run") {
+        record(
+          context,
+          "dependencies",
+          "Install dependencies",
+          action === "quit" ? "stopped" : "blocked",
+          "Dependencies are required for setup",
+        );
+        return context.outcomes;
+      }
+      const result = await withProgress(
+        "Installing project dependencies",
+        run(manager, ["install"], {
+          cwd: context.cwd,
+          timeoutMs: 900000,
+        }),
+      );
+      if (result.code !== 0 || !dependenciesInstalled(context.cwd)) {
+        record(
+          context,
+          "dependencies",
+          "Install dependencies",
+          "failed",
+          `Retry ${manager} install in the app`,
+        );
+        return context.outcomes;
+      }
+      record(context, "dependencies", "Install dependencies", "done");
+    }
 
-  if (linked || options.dryRun) {
-    await stepNeon(context);
+    if (linked || options.dryRun) {
+      await stepNeon(context);
+      if (
+        context.stopped ||
+        setupIncomplete(context.outcomes) ||
+        context.progress?.data.pending.includes("neon")
+      )
+        return context.outcomes;
+      if (billing) {
+        await stepMarketplaceInstall(context, STRIPE_INSTALL);
+        if (
+          context.stopped ||
+          setupIncomplete(context.outcomes) ||
+          context.progress?.data.pending.includes(STRIPE_INSTALL.id)
+        )
+          return context.outcomes;
+      }
+      await stepPullEnv(context);
+      if (context.stopped) return context.outcomes;
+      if (setupIncomplete(context.outcomes)) {
+        record(
+          context,
+          "db-push",
+          "Apply database schema",
+          "blocked",
+          "Environment unavailable",
+        );
+        if (deploys)
+          record(
+            context,
+            "deploy",
+            "Deploy to Vercel",
+            "blocked",
+            "Schema incomplete",
+          );
+        return context.outcomes;
+      }
+    } else {
+      warn(
+        "Skipping the Vercel steps.",
+        "Without a linked project the database, connectors, and deployment steps have nowhere to go.",
+      );
+    }
+
+    if (
+      !linked &&
+      !context.dryRun &&
+      databaseIssue(readLocalEnv(context.cwd)) !== "DATABASE_URL missing"
+    ) {
+      record(
+        context,
+        "db-push",
+        "Apply database schema",
+        "blocked",
+        "Verify the Vercel project first",
+      );
+      return context.outcomes;
+    }
+    await stepDbPush(context, options.state.packageManager);
+    if (!context.dryRun && !linked && context.assumeYes) {
+      record(
+        context,
+        "setup",
+        "Verify Vercel access",
+        "blocked",
+        "Check vercel whoami and sign in",
+      );
+      return context.outcomes;
+    }
     if (context.stopped) return context.outcomes;
+    const schema = context.outcomes.find((step) => step.id === "db-push");
+    if (
+      !context.dryRun &&
+      schema?.status !== "done" &&
+      schema?.status !== "already"
+    ) {
+      if (deploys && linked) {
+        record(
+          context,
+          "deploy",
+          "Deploy to Vercel",
+          "blocked",
+          "Schema incomplete",
+        );
+        return context.outcomes;
+      }
+      return context.outcomes;
+    }
+    if (context.plan?.some((step) => step.id === "gateway-models")) {
+      await stepGatewayModels(context);
+      if (
+        context.stopped ||
+        (context.agent && setupIncomplete(context.outcomes))
+      )
+        return context.outcomes;
+    }
+
+    // The hosted webhook depends on both billing and deployment.
     if (billing) {
-      await stepMarketplaceInstall(context, STRIPE_INSTALL);
-      if (context.stopped) return context.outcomes;
+      await stepStripeCatalog(context, options.state.packageManager);
+      if (
+        context.stopped ||
+        context.outcomes.some(
+          (step) =>
+            step.id.startsWith("stripe") &&
+            (step.status === "failed" || step.status === "blocked"),
+        )
+      )
+        return context.outcomes;
+      await stepStripeWebhook(
+        context,
+        options.state.packageManager,
+        deploys && (linked || options.dryRun),
+      );
+      if (
+        context.stopped ||
+        (context.agent && setupIncomplete(context.outcomes))
+      )
+        return context.outcomes;
     }
-    await stepPullEnv(context);
-    if (context.stopped) return context.outcomes;
-  } else {
-    warn(
-      "Skipping the Vercel steps.",
-      "Without a linked project the database, connectors, and deployment steps have nowhere to go.",
-    );
-  }
 
-  await stepDbPush(context, options.state.packageManager);
-  if (context.stopped) return context.outcomes;
-
-  if (options.state.features.includes("eve-agent")) {
-    await stepGatewayModels(context);
-    if (context.stopped) return context.outcomes;
-  }
-
-  // The Stripe CLI needs only the key in .env.local, so these run with or
-  // without a linked project; only the hosted endpoint needs the link.
-  if (billing) {
-    await stepStripeCatalog(context, options.state.packageManager);
-    if (context.stopped) return context.outcomes;
-    await stepStripeWebhook(
-      context,
-      options.state.packageManager,
-      deploys && (linked || options.dryRun),
-    );
-    if (context.stopped) return context.outcomes;
-  }
-
-  if (linked || options.dryRun) {
-    await stepConnectors(context, options.state);
-    if (context.stopped) return context.outcomes;
-    if (deploys) {
-      await stepUploadEnv(context);
+    if (linked || options.dryRun) {
+      await stepConnectors(context, options.state);
       if (context.stopped) return context.outcomes;
-      await stepDeploy(context);
+      if (deploys) {
+        if (setupIncomplete(context.outcomes)) {
+          record(
+            context,
+            "deploy",
+            "Deploy to Vercel",
+            "blocked",
+            "Resolve earlier failures first",
+          );
+          return context.outcomes;
+        }
+        if (!context.dryRun && context.link) {
+          const issue = await withProgress(
+            "Verifying the Vercel project before deployment",
+            projectIssue(context.cwd, context.link),
+          );
+          if (issue) {
+            record(context, "deploy", "Deploy to Vercel", "blocked", issue);
+            return context.outcomes;
+          }
+        }
+        if (
+          context.agent &&
+          !context.dryRun &&
+          !context.agent.allowDeploy &&
+          !context.progress?.data.deployment
+        ) {
+          handoff(context, "deploy", {
+            kind: "approval",
+            instructions:
+              "Confirm deployment to Vercel. A first deployment may go to Production.",
+          });
+          return context.outcomes;
+        }
+        await stepUploadEnv(context);
+        if (context.stopped) return context.outcomes;
+        if (
+          !context.dryRun &&
+          !["done", "already"].includes(context.outcomes.at(-1)?.status ?? "")
+        ) {
+          record(
+            context,
+            "deploy",
+            "Deploy to Vercel",
+            "blocked",
+            "Deployment secrets unverified",
+          );
+          return context.outcomes;
+        }
+        await stepDeploy(context);
+      }
     }
+  } catch (error) {
+    if (!(error instanceof SetupError)) throw error;
+    failure(error.message);
+    record(context, "verification", "Verify setup", "failed", error.message);
   }
-
   return context.outcomes;
 }
 
-export function printOutcomes(outcomes: StepOutcome[]) {
+export function setupIncomplete(outcomes: StepOutcome[]) {
+  return outcomes.some(
+    ({ status }) => status === "failed" || status === "blocked",
+  );
+}
+
+export function resumeCommand(root: string) {
+  const directory = relative(process.cwd(), root);
+  const target = directory.startsWith("..")
+    ? root
+    : directory && !directory.startsWith(".")
+      ? `./${directory}`
+      : directory;
+  return cliCommand(["setup", ...(target ? [target] : [])]);
+}
+
+export function printOutcomes(
+  outcomes: StepOutcome[],
+  root: string,
+  dryRun = false,
+) {
   if (outcomes.length === 0) return;
   const symbols: Record<StepStatus, string> = {
     done: "done",
     already: "already set up",
     skipped: "skipped",
     failed: "FAILED",
+    blocked: "blocked",
     stopped: "stopped here",
+    waiting: "waiting for action",
   };
-  note(
+  if (isInteractive()) {
+    const pending = outcomes.filter(
+      ({ status }) => status !== "done" && status !== "already",
+    );
+    if (dryRun && pending.every((step) => step.status === "skipped")) {
+      setupStep({ title: "Apply these steps", command: resumeCommand(root) });
+      return;
+    }
+    const complete = outcomes.length - pending.length;
+    const total = outcomes.length;
+    const size = 16;
+    const filled = Math.floor((complete * size) / total);
+    heading(
+      `Setup  ·  ${"━".repeat(filled)}${"─".repeat(size - filled)}  ${complete} of ${total} complete`,
+    );
+    for (const step of pending) {
+      const reason = step.detail ? `  ·  ${step.detail}` : "";
+      bullet(`${symbols[step.status].padEnd(7)}  ${step.title}${reason}`);
+    }
+
+    for (const step of outcomes) {
+      if (step.warning) warn(step.title, step.detail);
+      if (step.id === "deploy" && step.target)
+        success(`Deployment · ${step.target}`, step.detail);
+    }
+    if (pending.length && !pending.some((s) => s.status === "waiting"))
+      setupStep({ title: "Resume setup", command: resumeCommand(root) });
+    return;
+  }
+  table(
     "Setup summary",
-    outcomes
-      .map(
-        (outcome) =>
-          `${outcome.title.padEnd(38)} ${symbols[outcome.status]}${outcome.detail ? ` (${outcome.detail})` : ""}`,
-      )
-      .join("\n"),
+    outcomes.map((outcome) => [
+      outcome.title,
+      symbols[outcome.status] + (outcome.detail ? ` (${outcome.detail})` : ""),
+    ]),
   );
-  const unfinished = outcomes.filter(
-    (outcome) => outcome.status === "skipped" || outcome.status === "failed",
-  );
-  if (unfinished.length > 0) {
-    line();
-    log("Still to do — re-run `npx ai-startup setup` at any time:");
-    for (const outcome of unfinished) bullet(outcome.title);
+  if (
+    !outcomes.some((s) => s.status === "waiting") &&
+    outcomes.some(({ status }) => status !== "done" && status !== "already")
+  ) {
+    setupStep({
+      title: dryRun ? "Apply these steps" : "Resume setup",
+      command: resumeCommand(root),
+    });
   }
 }

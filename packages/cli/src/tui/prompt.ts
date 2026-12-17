@@ -3,18 +3,21 @@
 // prompts are the only part that genuinely needed a library.
 
 import { createInterface, emitKeypressEvents } from "node:readline";
+import { bold, S, underline, unicodeEnabled, width, wrapText } from "./ansi.ts";
 import {
-  bold,
-  cyan,
-  dim,
-  gray,
-  green,
-  red,
-  S,
-  width,
-  wrapText,
-  yellow,
-} from "./ansi.ts";
+  align,
+  type CreateStage,
+  inset,
+  masthead,
+  type ProjectReview,
+  pad,
+  panelWidth,
+  reviewRows,
+  surface,
+  wrapPlain,
+} from "./layout.ts";
+
+import { type Preview, renderPreview } from "./previews.ts";
 
 export class PromptCancelledError extends Error {
   constructor() {
@@ -56,7 +59,7 @@ export function isInteractive(): boolean {
 }
 
 function columns(): number {
-  return Math.max(40, Math.min(io.output.columns || 80, 100));
+  return panelWidth(io.output.columns);
 }
 
 interface Key {
@@ -72,11 +75,17 @@ interface Key {
  * repaint without scrolling the scrollback away.
  */
 abstract class Prompt<T> {
-  protected done = false;
+  // Creation replaces each answer with the next step, then reviews them together.
+  private readonly stage?: CreateStage;
+
   protected error = "";
-  private lastLineCount = 0;
+  private lastFrame = "";
   private resolveWith!: (value: T) => void;
   private rejectWith!: (error: Error) => void;
+
+  constructor(stage?: CreateStage) {
+    this.stage = stage;
+  }
 
   protected abstract render(): string;
   /** Return `true` to submit. */
@@ -100,7 +109,9 @@ abstract class Prompt<T> {
       input.setRawMode(true);
       output.write("\u001B[?25l");
 
+      const resize = () => this.paint();
       const cleanup = () => {
+        output.off("resize", resize);
         input.off("keypress", onKeypress);
         input.setRawMode(wasRaw);
         rl.close();
@@ -122,9 +133,9 @@ abstract class Prompt<T> {
           this.error = cause instanceof Error ? cause.message : String(cause);
         }
         if (submit) {
-          this.done = true;
           this.clear();
-          output.write(`${this.summary()}\n`);
+          const summary = this.stage ? "" : this.summary();
+          if (summary) output.write(`${summary}\n`);
           cleanup();
           this.resolveWith(this.value());
           return;
@@ -133,36 +144,48 @@ abstract class Prompt<T> {
       };
 
       input.on("keypress", onKeypress);
+      output.on("resize", resize);
       this.paint();
     });
   }
 
   private clear() {
-    if (this.lastLineCount > 0) {
-      io.output.write(`\u001B[${this.lastLineCount}A`);
-    }
-    io.output.write("\u001B[0J");
-    this.lastLineCount = 0;
+    const up = this.lastFrame ? frameHeight(this.lastFrame) : 0;
+    const rewind = up ? `\u001B[${up}A` : "";
+    io.output.write(`${rewind}\u001B[0J`);
+    this.lastFrame = "";
   }
 
   private paint() {
     const frame = this.render();
     this.clear();
     io.output.write(`${frame}\n`);
-    this.lastLineCount = frameHeight(frame);
+    this.lastFrame = frame;
   }
 
-  // The question is drawn in weight, not colour: only the error state earns a
-  // hue, so a red marker on this screen always means something is wrong.
-  protected head(message: string): string {
-    const marker = this.error ? red(S.step) : S.step;
-    return `${gray(S.bar)}\n${marker}  ${bold(message)}`;
-  }
-
-  /** `hint` arrives already styled, because the keys in it are not dim. */
-  protected foot(hint: string): string {
-    if (this.error) return `${gray(S.barEnd)}  ${red(this.error)}`;
-    return `${gray(S.barEnd)}  ${hint}`;
+  protected frame(title: string, rows: string[], keys: string, badge = "") {
+    const size = columns() - inset;
+    const roomy = (io.output.rows || 24) >= rows.length + 10;
+    const header = this.stage
+      ? [masthead(size, this.stage), S.connect.repeat(size)]
+      : [];
+    const heading =
+      badge && width(title) + width(badge) + 2 <= size
+        ? [align(bold(title), badge, size)]
+        : [...wrapPlain(title, size).map(bold), ...(badge ? [badge] : [])];
+    const footer = this.error
+      ? wrapPlain(`${S.warning}  ${this.error}`, size).map(bold)
+      : wrapText(keys, size);
+    const gap = roomy ? [""] : [];
+    return surface([
+      ...header,
+      ...gap,
+      ...heading,
+      ...gap,
+      ...rows,
+      ...gap,
+      ...footer,
+    ]);
   }
 }
 
@@ -182,26 +205,56 @@ function frameHeight(frame: string): number {
   return rows;
 }
 
-/** Cuts to `max` columns on a plain string, marking that something was cut. */
-function truncate(text: string, max: number): string {
-  if (width(text) <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
+function keyHints(...pairs: Array<[string, string]>): string {
+  return pairs.map(([key, action]) => `${key} ${action}`).join("   ");
 }
 
-/**
- * The legend under a prompt. The key keeps the terminal's full contrast and
- * what it does is dim beside it, so "Space" and "Enter" are readable as keys
- * at a glance instead of as words in a dim sentence.
- */
-function keyHints(...pairs: Array<[string, string]>): string {
-  return pairs
-    .map(([key, action]) => `${key} ${dim(action)}`)
-    .join(gray("  ·  "));
+function answered(message: string, answer: string) {
+  return `${S.success} ${message}  ${answer}`;
+}
+
+const cursorMark = unicodeEnabled ? "▌" : S.pointer;
+
+function button(label: string, active: boolean) {
+  return active ? `${cursorMark} ${underline(label)}  ` : `  ${label}  `;
+}
+
+export function binaryChoices(yes: boolean) {
+  return [button("Yes", yes), button("No", !yes)].join("  ");
+}
+
+function actions(
+  message: string,
+  choices: string[],
+  context: string[] = [],
+  toggle?: string,
+) {
+  const size = columns() - inset;
+  const buttons = choices.join("  ");
+  const hints: Array<[string, string]> = [
+    ["← →", "choose"],
+    ["Enter", "confirm"],
+  ];
+  if (toggle) hints.push(["D", toggle]);
+  const keys =
+    width(keyHints(...hints)) > size
+      ? `←→   ${keyHints(...hints.slice(1))}`
+      : keyHints(...hints);
+  return surface([
+    ...context,
+    ...(message ? wrapPlain(message, size) : []),
+    "",
+    ...(width(buttons) <= size ? [buttons] : choices),
+    "",
+    ...wrapText(keys, size),
+  ]);
 }
 
 /* -------------------------------------------------------------------------- */
 
 interface TextOptions {
+  stage?: CreateStage;
+  secret?: boolean;
   message: string;
   placeholder?: string;
   initialValue?: string;
@@ -217,7 +270,7 @@ class TextPrompt extends Prompt<string> {
   private readonly options: TextOptions;
 
   constructor(options: TextOptions) {
-    super();
+    super(options.stage);
     this.options = options;
     this.buffer = options.initialValue ?? "";
     this.cursor = this.buffer.length;
@@ -276,21 +329,26 @@ class TextPrompt extends Prompt<string> {
   }
 
   protected override render() {
+    const buffer = this.options.secret
+      ? "•".repeat(this.buffer.length)
+      : this.buffer;
+    const room = columns() - inset - 2;
+    // A long path or pasted secret scrolls inside the input, keeping the caret visible.
+    const start = Math.max(0, this.cursor - room + 1);
     const shown =
-      this.buffer === ""
-        ? dim(this.options.placeholder ?? "")
-        : this.buffer.slice(0, this.cursor) +
-          (this.cursor < this.buffer.length
-            ? `\u001B[7m${this.buffer[this.cursor]}\u001B[27m${this.buffer.slice(this.cursor + 1)}`
-            : "\u001B[7m \u001B[27m");
+      buffer === ""
+        ? (this.options.placeholder ?? "").slice(0, room)
+        : buffer.slice(start, this.cursor) +
+          underline(buffer[this.cursor] ?? " ") +
+          buffer.slice(this.cursor + 1, start + room);
     const hint = this.options.hint
-      ? `${dim(this.options.hint)}${gray("  ·  ")}`
-      : "";
-    return [
-      this.head(this.options.message),
-      `${gray(S.bar)}  ${shown}`,
-      this.foot(`${hint}${keyHints(["Enter", "next"])}`),
-    ].join("\n");
+      ? wrapPlain(this.options.hint, room).map((line) => `  ${line}`)
+      : [];
+    return this.frame(
+      this.options.message,
+      [`${bold(S.pointer)} ${shown}`, ...hint],
+      keyHints(["Enter", "continue"]),
+    );
   }
 
   protected override value() {
@@ -298,7 +356,14 @@ class TextPrompt extends Prompt<string> {
   }
 
   protected override summary() {
-    return `${gray(S.bar)}\n${gray(S.stepDone)}  ${this.options.message} ${dim(this.buffer)}`;
+    return answered(
+      this.options.message,
+      this.options.secret
+        ? this.buffer
+          ? "[hidden]"
+          : "skipped"
+        : this.buffer,
+    );
   }
 }
 
@@ -313,10 +378,14 @@ interface ConfirmOptions {
   initialValue?: boolean;
   yesLabel?: string;
   noLabel?: string;
+  review?: ProjectReview;
+  project?: { name: string; status: string[] };
 }
 
 class ConfirmPrompt extends Prompt<boolean> {
   private current: boolean;
+  private expanded = false;
+  private offset = 0;
 
   private readonly options: ConfirmOptions;
 
@@ -328,11 +397,25 @@ class ConfirmPrompt extends Prompt<boolean> {
 
   protected override onKey(key: Key, input: string) {
     if (key.name === "return") return true;
-    if (key.name === "left" || key.name === "right" || key.name === "tab") {
+    if (
+      key.name === "left" ||
+      key.name === "right" ||
+      key.name === "tab" ||
+      (!this.options.review && (key.name === "up" || key.name === "down"))
+    ) {
       this.current = !this.current;
       return;
     }
     const char = input?.toLowerCase();
+    if (char === "d" && this.options.review) {
+      this.expanded = !this.expanded;
+      this.offset = 0;
+      return;
+    }
+    if (this.options.review && (key.name === "up" || key.name === "down")) {
+      this.offset = Math.max(0, this.offset + (key.name === "up" ? -1 : 1));
+      return;
+    }
     if (char === "y") {
       this.current = true;
       return true;
@@ -346,15 +429,48 @@ class ConfirmPrompt extends Prompt<boolean> {
   protected override render() {
     const yes = this.options.yesLabel ?? "Yes";
     const no = this.options.noLabel ?? "No";
-    const option = (label: string, active: boolean) =>
-      active ? `${S.radioOn} ${label}` : dim(`${S.radioOff} ${label}`);
-    return [
-      this.head(this.options.message),
-      `${gray(S.bar)}  ${option(yes, this.current)}  ${option(no, !this.current)}`,
-      this.foot(
-        keyHints(["← →", "change"], ["y / n", "answer"], ["Enter", "confirm"]),
-      ),
-    ].join("\n");
+    const choices = [button(yes, this.current), button(no, !this.current)];
+    const { review, project, message } = this.options;
+    const size = columns() - inset;
+    if (review) {
+      const rows = reviewRows(
+        review,
+        size,
+        this.expanded ? "details" : "summary",
+      );
+      const toggle = this.expanded ? "summary" : "details";
+      const frame = actions("", choices, rows, toggle);
+      // Leave one line for the cursor so expanding the review never pushes
+      // earlier prompts into scrollback on a short terminal.
+      const overflow = frameHeight(frame) + 1 - (io.output.rows || 24);
+      if (overflow <= 0) {
+        this.offset = 0;
+        return frame;
+      }
+      const visible = Math.max(1, rows.length - overflow - 1);
+      this.offset = Math.min(this.offset, rows.length - visible);
+      const end = this.offset + visible;
+      const position = `↑↓ ${this.offset + 1}–${end} / ${rows.length}`;
+      return actions(
+        "",
+        choices,
+        [...rows.slice(this.offset, end), position],
+        toggle,
+      );
+    }
+    if (project) {
+      const status = project.status.map((item) => `${S.success} ${item}`);
+      const line = status.join("    ");
+      return actions(message, choices, [
+        masthead(size),
+        S.connect.repeat(size),
+        "",
+        ...wrapPlain(project.name, size).map(bold),
+        ...(width(line) <= size ? [line] : status),
+        "",
+      ]);
+    }
+    return actions(message, choices);
   }
 
   protected override value() {
@@ -362,10 +478,11 @@ class ConfirmPrompt extends Prompt<boolean> {
   }
 
   protected override summary() {
+    if (this.options.review || this.options.project) return "";
     const label = this.current
       ? (this.options.yesLabel ?? "Yes")
       : (this.options.noLabel ?? "No");
-    return `${gray(S.bar)}\n${gray(S.stepDone)}  ${this.options.message} ${dim(label)}`;
+    return answered(this.options.message, label);
   }
 }
 
@@ -379,27 +496,22 @@ export interface Choice<V> {
   value: V;
   label: string;
   hint?: string;
+  group?: string;
+  preview?: Preview;
   /** Rendered but not selectable; used for group headers. */
   separator?: boolean;
+  /** Submit this action alongside the current picks. Excluded from select-all. */
+  action?: boolean;
   disabled?: string;
 }
 
 interface SelectOptions<V> {
+  stage?: CreateStage;
+  inline?: boolean;
   message: string;
   options: Array<Choice<V>>;
   initialValue?: V;
   maxVisible?: number;
-}
-
-/** Columns an option row spends before its label, rail and marker included. */
-function rowIndent(marker: string): number {
-  return width(S.bar) + width(S.pointer) + width(marker) + 3;
-}
-
-/** A group label, with air above it so the list reads as sections. */
-function groupHeading(label: string, first: boolean): string {
-  const heading = `${gray(S.bar)}  ${dim(label)}`;
-  return first ? heading : `${gray(S.bar)}\n${heading}`;
 }
 
 /** Scrolling window over a long option list. */
@@ -411,16 +523,78 @@ function windowOf(count: number, cursor: number, size: number) {
   return { start, end: start + size };
 }
 
+/** Keep the selected row in view even when the description needs several lines. */
+function choiceRows<V>(
+  options: SelectOptions<V>,
+  cursor: number,
+  picked?: Set<number>,
+) {
+  const list = options.options;
+  const current = list[cursor];
+  const inner = columns() - inset;
+  const split = picked && (current?.hint || current?.preview) && inner >= 64;
+  const left = split ? 30 : inner;
+  const right = split ? inner - left - 4 : inner;
+  const available = (io.output.rows || 24) - 6;
+  const hint = current?.preview?.description ?? current?.hint;
+  const detail =
+    split && current?.preview
+      ? renderPreview(current.preview, right, available)
+      : hint
+        ? wrapPlain(hint, right)
+        : [];
+  if (split && current && !current.preview) {
+    detail.unshift(
+      ...wrapPlain(current.group ?? current.label, right).map(bold),
+      "",
+    );
+  }
+  const space = split
+    ? available - 1
+    : available - 2 - (detail.length ? detail.length + 1 : 0);
+  const size = Math.max(1, Math.min(options.maxVisible ?? 12, space));
+  const { start, end } = windowOf(list.length, cursor, size);
+  const rows = list.slice(start, end).flatMap((choice, offset) => {
+    if (choice.separator) return [choice.label];
+    const index = start + offset;
+    const active = cursor === index;
+    const mark = choice.action
+      ? S.arrow
+      : picked?.has(index)
+        ? S.checkOn
+        : S.checkOff;
+    const prefix = `${active ? S.pointer : " "} ${picked ? `${mark}  ` : ""}`;
+    const label = choice.disabled
+      ? `${choice.label} (${choice.disabled})`
+      : choice.label;
+    return wrapPlain(label, left - width(prefix) - 1).map((line, i) => {
+      const lead = i === 0 ? prefix : " ".repeat(width(prefix));
+      return lead + (active ? underline(line) : line);
+    });
+  });
+  if (size < list.length) rows.push(`${start + 1}–${end} of ${list.length}`);
+  if (split) {
+    return Array.from(
+      { length: Math.max(rows.length, detail.length) },
+      (_, i) => `${pad(rows[i] ?? "", left)}    ${detail[i] ?? ""}`,
+    );
+  }
+  return detail.length ? [...rows, "", ...detail] : rows;
+}
+
 class SelectPrompt<V> extends Prompt<V> {
   private cursor = 0;
 
   private readonly options: SelectOptions<V>;
 
   constructor(options: SelectOptions<V>) {
-    super();
+    super(options.stage);
     this.options = options;
     const initial = options.options.findIndex(
-      (choice) => !choice.separator && choice.value === options.initialValue,
+      (choice) =>
+        !choice.separator &&
+        !choice.disabled &&
+        choice.value === options.initialValue,
     );
     this.cursor = initial >= 0 ? initial : this.nextSelectable(-1, 1);
   }
@@ -441,70 +615,49 @@ class SelectPrompt<V> extends Prompt<V> {
       if (!choice || choice.separator || choice.disabled) return;
       return true;
     }
-    if (key.name === "up" || key.name === "k") {
+    if (
+      key.name === "up" ||
+      key.name === "k" ||
+      (this.options.inline && key.name === "left")
+    ) {
       this.cursor = this.nextSelectable(this.cursor, -1);
       return;
     }
-    if (key.name === "down" || key.name === "j") {
+    if (
+      key.name === "down" ||
+      key.name === "j" ||
+      (this.options.inline && key.name === "right")
+    ) {
       this.cursor = this.nextSelectable(this.cursor, 1);
     }
   }
 
   protected override render() {
-    const size = this.options.maxVisible ?? 12;
-    const { start, end } = windowOf(
-      this.options.options.length,
-      this.cursor,
-      size,
-    );
-    const lines = this.options.options
-      .slice(start, end)
-      .map((choice, offset) => {
-        const index = start + offset;
-        if (choice.separator)
-          return groupHeading(choice.label, index === start);
-        const active = index === this.cursor;
-        const marker = active ? S.radioOn : dim(S.radioOff);
-        const label = choice.disabled
-          ? dim(`${choice.label} (${choice.disabled})`)
-          : active
-            ? bold(choice.label)
-            : dim(choice.label);
-        // Kept on one row: a hint that wrapped would continue past the rail,
-        // under the next option, and read as if it belonged to that one.
-        const room =
-          columns() -
-          rowIndent(S.radioOn) -
-          width(choice.label) -
-          (choice.disabled ? width(choice.disabled) + 3 : 0) -
-          2;
-        const hint =
-          choice.hint && active && room > 12
-            ? `  ${dim(truncate(choice.hint, room))}`
-            : "";
-        const pointer = active ? S.pointer : " ";
-        return `${gray(S.bar)} ${pointer} ${marker} ${label}${hint}`;
-      });
-    if (end < this.options.options.length) {
-      lines.push(
-        `${gray(S.bar)}  ${dim(`… ${this.options.options.length - end} more`)}`,
+    if (this.options.inline) {
+      const buttons = this.options.options.map((choice, i) =>
+        button(choice.label, i === this.cursor),
       );
+      if (width(buttons.join("  ")) <= columns() - 2) {
+        return actions(this.options.message, buttons);
+      }
     }
-    return [
-      this.head(this.options.message),
-      ...lines,
-      gray(S.bar),
-      this.foot(keyHints(["↑ ↓", "move"], ["Enter", "select"])),
-    ].join("\n");
+    return this.frame(
+      this.options.message,
+      choiceRows(this.options, this.cursor),
+      keyHints(["↑↓", "move"], ["Enter", "select"]),
+    );
   }
 
   protected override value() {
-    return this.options.options[this.cursor]!.value;
+    const choice = this.options.options[this.cursor];
+    if (!choice) throw new Error("No option selected.");
+    return choice.value;
   }
 
   protected override summary() {
-    const choice = this.options.options[this.cursor]!;
-    return `${gray(S.bar)}\n${gray(S.stepDone)}  ${this.options.message} ${dim(choice.label)}`;
+    if (this.options.inline) return "";
+    const choice = this.options.options[this.cursor];
+    return choice ? answered(this.options.message, choice.label) : "";
   }
 }
 
@@ -515,6 +668,8 @@ export function select<V>(options: SelectOptions<V>): Promise<V> {
 /* -------------------------------------------------------------------------- */
 
 interface MultiselectOptions<V> {
+  searchable?: boolean;
+  stage?: CreateStage;
   message: string;
   options: Array<Choice<V>>;
   initialValues?: V[];
@@ -525,17 +680,21 @@ interface MultiselectOptions<V> {
 
 class MultiselectPrompt<V> extends Prompt<V[]> {
   private cursor = 0;
+  private query = "";
+  private visible: Choice<V>[];
   private readonly picked: Set<number>;
 
   private readonly options: MultiselectOptions<V>;
 
   constructor(options: MultiselectOptions<V>) {
-    super();
+    super(options.stage);
     this.options = options;
+    this.visible = options.options;
     this.picked = new Set(
       options.options.flatMap((choice, index) =>
         !choice.separator &&
         !choice.disabled &&
+        !choice.action &&
         options.initialValues?.includes(choice.value)
           ? [index]
           : [],
@@ -545,7 +704,7 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
   }
 
   private nextSelectable(from: number, step: number): number {
-    const list = this.options.options;
+    const list = this.visible;
     for (let i = 1; i <= list.length; i += 1) {
       const index = (from + step * i + list.length * i) % list.length;
       const choice = list[index];
@@ -555,11 +714,46 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
   }
 
   protected override onKey(key: Key, input: string) {
+    const choice = this.visible[this.cursor];
+    const index = choice ? this.options.options.indexOf(choice) : -1;
+    if (choice?.action && (key.name === "return" || input === " ")) {
+      this.picked.add(index);
+      return true;
+    }
     if (key.name === "return") {
       if (this.options.required && this.picked.size === 0) {
-        throw new Error("Pick at least one, or press Escape to go back.");
+        throw new Error("Pick at least one option with Space.");
       }
       return true;
+    }
+    if (input === " ") {
+      if (!choice || choice.disabled || choice.separator) return;
+      if (this.picked.has(index)) this.picked.delete(index);
+      else this.picked.add(index);
+      return;
+    }
+    if (
+      this.options.searchable &&
+      !key.ctrl &&
+      (!key.meta || key.name === "escape") &&
+      (key.name === "backspace" ||
+        key.name === "escape" ||
+        /^[a-z0-9_/-]$/i.test(input ?? ""))
+    ) {
+      this.query =
+        key.name === "escape"
+          ? ""
+          : key.name === "backspace"
+            ? this.query.slice(0, -1)
+            : (this.query + input).slice(0, 48);
+      this.visible = this.options.options.filter((row) =>
+        [row.label, row.group, row.value, row.hint]
+          .join(" ")
+          .toLowerCase()
+          .includes(this.query.toLowerCase()),
+      );
+      this.cursor = this.nextSelectable(-1, 1);
+      return;
     }
     if (key.name === "up" || key.name === "k") {
       this.cursor = this.nextSelectable(this.cursor, -1);
@@ -569,14 +763,9 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
       this.cursor = this.nextSelectable(this.cursor, 1);
       return;
     }
-    if (input === " ") {
-      if (this.picked.has(this.cursor)) this.picked.delete(this.cursor);
-      else this.picked.add(this.cursor);
-      return;
-    }
-    if (input === "a") {
+    if (input === "a" || input === "A") {
       const selectable = this.options.options.flatMap((choice, index) =>
-        choice.separator || choice.disabled ? [] : [index],
+        choice.separator || choice.disabled || choice.action ? [] : [index],
       );
       const all = selectable.every((index) => this.picked.has(index));
       this.picked.clear();
@@ -585,87 +774,65 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
   }
 
   protected override render() {
-    const size = this.options.maxVisible ?? 14;
-    const { start, end } = windowOf(
-      this.options.options.length,
-      this.cursor,
-      size,
-    );
-    const lines = this.options.options
-      .slice(start, end)
-      .map((choice, offset) => {
-        const index = start + offset;
-        if (choice.separator)
-          return groupHeading(choice.label, index === start);
-        const active = index === this.cursor;
-        const on = this.picked.has(index);
-        const box = choice.disabled
-          ? dim(S.checkOff)
-          : on
-            ? bold(S.checkOn)
-            : dim(S.checkOff);
-        const label = choice.disabled
-          ? dim(`${choice.label} (${choice.disabled})`)
-          : active
-            ? bold(choice.label)
-            : on
-              ? choice.label
-              : dim(choice.label);
-        const pointer = active ? S.pointer : " ";
-        return `${gray(S.bar)} ${pointer} ${box} ${label}`;
-      });
-    if (end < this.options.options.length) {
-      lines.push(
-        `${gray(S.bar)}  ${dim(`… ${this.options.options.length - end} more`)}`,
-      );
-    }
-    // A multiselect arrives with things already ticked, so the count says what
-    // pressing Enter right now would accept.
-    const selectable = this.options.options.filter(
-      (choice) => !choice.separator && !choice.disabled,
+    const count = this.options.options.filter(
+      (choice) => !choice.separator && !choice.disabled && !choice.action,
     ).length;
-    // What an option is takes a sentence here, which is too much to sit beside
-    // the label. It gets its own place under the list instead, where it can be
-    // read in full and where moving the cursor does not shift the options.
-    const describing = this.options.options[this.cursor]?.hint;
-    const description = describing
-      ? wrapText(describing, columns() - 6).map(
-          (part) => `${gray(S.bar)}  ${dim(part)}`,
-        )
-      : [];
-    return [
-      `${this.head(this.options.message)}  ${dim(`${this.picked.size} of ${selectable} selected`)}`,
-      ...lines,
-      gray(S.bar),
-      ...description,
-      this.foot(
-        keyHints(
-          ["Space", "select"],
-          ["Enter", "next"],
-          ["↑ ↓", "move"],
-          ["a", "all"],
-        ),
+    const small = columns() < 54;
+    const picked = new Set(
+      this.visible.flatMap((choice, i) =>
+        this.picked.has(this.options.options.indexOf(choice)) ? [i] : [],
       ),
-    ].join("\n");
+    );
+    const rows = this.visible.length
+      ? choiceRows(
+          { ...this.options, options: this.visible },
+          this.cursor,
+          picked,
+        )
+      : ["No matches. Press Esc to clear."];
+    if (this.options.searchable)
+      rows.unshift(`Search  ${this.query || "Type to filter"}`, "");
+    const action = this.visible[this.cursor]?.action;
+    return this.frame(
+      this.options.message,
+      rows,
+      action
+        ? keyHints(["↑↓", "move"], ["Enter", "open"])
+        : this.options.searchable
+          ? keyHints(
+              ["↑↓", "move"],
+              ["Space", "toggle"],
+              ["Esc", "clear"],
+              ["Enter", "done"],
+            )
+          : small
+            ? `↑↓   ${keyHints(["Space", "toggle"], ["Enter", "next"])}`
+            : keyHints(
+                ["↑↓", "move"],
+                ["Space", "toggle"],
+                ["A", "all/none"],
+                ["Enter", "next"],
+              ),
+      count === 0
+        ? ""
+        : small
+          ? `${this.picked.size}/${count}`
+          : `${this.picked.size} of ${count} selected`,
+    );
+  }
+
+  private selections() {
+    return this.options.options.filter((_, index) => this.picked.has(index));
   }
 
   protected override value() {
-    return [...this.picked]
-      .sort((a, b) => a - b)
-      .map((index) => this.options.options[index]!.value);
+    return this.selections().map((choice) => choice.value);
   }
 
   protected override summary() {
-    const labels = [...this.picked]
-      .sort((a, b) => a - b)
-      .map((index) => this.options.options[index]!.label);
+    const labels = this.selections().map((choice) => choice.label);
     const shown = labels.length === 0 ? "none" : labels.join(", ");
-    const wrapped = wrapText(shown, columns() - 6);
-    const head = `${gray(S.bar)}\n${gray(S.stepDone)}  ${this.options.message}`;
-    return [
-      head,
-      ...wrapped.map((line) => `${gray(S.bar)}  ${dim(line)}`),
-    ].join("\n");
+    return answered(this.options.message, shown);
   }
 }
 
@@ -687,25 +854,22 @@ export async function stepAction(options: {
   const choices: Array<Choice<StepAction>> = [
     {
       value: "run",
-      label: "Run it",
-      hint: options.dryRun
-        ? "nothing runs; continues to the next step"
-        : "executes the command shown above",
+      label: options.dryRun ? "Next" : "Run",
     },
   ];
   if (options.canSkip) {
     choices.push({
       value: "skip",
       label: "Skip",
-      hint: "leaves this for you to do later",
     });
   }
   choices.push({
     value: "quit",
     label: "Stop here",
-    hint: "writes the rest to SETUP.md and exits",
   });
-  return select({ message: options.message, options: choices });
+  return select({
+    message: options.dryRun ? "Dry run" : options.message,
+    options: choices,
+    inline: true,
+  });
 }
-
-export const promptSymbols = { S, bold, cyan, dim, gray, green, red, yellow };

@@ -1,57 +1,69 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
-import { getEnv } from "@/lib/env";
+import { and, desc, eq } from "drizzle-orm";
+import { getDb } from "@/lib/db";
+import { developmentSchema } from "@/lib/db/development";
+import { conversation } from "@/lib/db/schema/conversations";
+import { localChats } from "./local-chats";
 
-// Conversations are not stored, so ownership travels with the browser instead:
-// the create response sets an HttpOnly cookie scoped to that one session's
-// routes, signed over the creating user, the session ID, and an expiry. A
-// session ID alone, or a cookie minted for another user, is refused.
-const COOKIE = "agent_session";
-const TTL_SECONDS = 60 * 60;
-const SESSION_ID = /^[A-Za-z0-9_-]{1,200}$/;
-
-function sign(userId: string, sessionId: string, expires: number) {
-  return createHmac("sha256", getEnv().BETTER_AUTH_SECRET)
-    .update(`agent-session\0${userId}\0${sessionId}\0${expires}`)
-    .digest();
+function owned(userId: string, sessionId: string) {
+  return and(
+    eq(conversation.userId, userId),
+    eq(conversation.sessionId, sessionId),
+  );
 }
 
-/** A `Set-Cookie` value, or undefined for an ID unfit for a cookie path. */
-export function ownerCookie(
-  userId: string,
-  sessionId: string,
-  secure: boolean,
-): string | undefined {
-  if (!SESSION_ID.test(sessionId)) return undefined;
-  const expires = Math.floor(Date.now() / 1000) + TTL_SECONDS;
-  const value = `${expires}.${sign(userId, sessionId, expires).toString("base64url")}`;
-  return [
-    `${COOKIE}=${value}`,
-    `Path=/eve/v1/session/${sessionId}`,
-    `Max-Age=${TTL_SECONDS}`,
-    "HttpOnly",
-    "SameSite=Strict",
-    ...(secure ? ["Secure"] : []),
-  ].join("; ");
+export async function ownsSession(userId: string, sessionId: string) {
+  if ((await developmentSchema()).localChats)
+    return localChats().owns(userId, sessionId);
+  const [row] = await getDb()
+    .select({ id: conversation.sessionId })
+    .from(conversation)
+    .where(owned(userId, sessionId));
+  return Boolean(row);
 }
 
-export function ownsSession(
-  request: Request,
+export async function recentChats(
+  userId: string,
+  offset: number,
+  limit: number,
+) {
+  if ((await developmentSchema()).localChats)
+    return localChats().recent(userId, offset, limit);
+  return getDb()
+    .select({ id: conversation.sessionId, title: conversation.title })
+    .from(conversation)
+    .where(eq(conversation.userId, userId))
+    .orderBy(desc(conversation.updatedAt), desc(conversation.sessionId))
+    .offset(offset)
+    .limit(limit);
+}
+
+export async function recordChat(
   userId: string,
   sessionId: string,
-): boolean {
-  const now = Math.floor(Date.now() / 1000);
-  for (const pair of request.headers.get("cookie")?.split(";") ?? []) {
-    const [name, value] = pair.trim().split("=", 2);
-    if (name !== COOKIE || !value) continue;
-    const [expiresText, signature] = value.split(".", 2);
-    const expires = Number(expiresText);
-    if (!Number.isSafeInteger(expires) || expires <= now || !signature)
-      continue;
-    const given = Buffer.from(signature, "base64url");
-    const expected = sign(userId, sessionId, expires);
-    if (given.length === expected.length && timingSafeEqual(given, expected))
-      return true;
-  }
-  return false;
+  message: unknown,
+) {
+  const title =
+    typeof message === "string" ? message.trim().replace(/\s+/g, " ") : "";
+  const label = Array.from(title).slice(0, 80).join("") || "New chat";
+  if ((await developmentSchema()).localChats)
+    return localChats().record(userId, sessionId, label);
+  await getDb()
+    .insert(conversation)
+    .values({
+      userId,
+      sessionId,
+      title: label,
+    })
+    // Eve can redeliver an occurrence with the same session ID.
+    .onConflictDoNothing({ target: conversation.sessionId });
+}
+
+export async function touchChat(userId: string, sessionId: string) {
+  if ((await developmentSchema()).localChats)
+    return localChats().touch(userId, sessionId);
+  await getDb()
+    .update(conversation)
+    .set({ updatedAt: new Date() })
+    .where(owned(userId, sessionId));
 }

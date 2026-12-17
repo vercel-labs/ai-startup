@@ -24,11 +24,12 @@ import { authClient } from "@/lib/auth/client";
 
 type AuthFormProps = {
   mode: "sign-in" | "sign-up";
+  inviteOnly?: boolean;
 };
 
 const subscribeToHydration = () => () => {};
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({ mode, inviteOnly = false }: AuthFormProps) {
   // SSR and the initial hydration render must agree. Only enable controls once
   // React has installed handleSubmit; a native POST cannot use Better Auth's API.
   const isHydrated = useSyncExternalStore(
@@ -112,7 +113,9 @@ export function AuthForm({ mode }: AuthFormProps) {
         </CardTitle>
         <CardDescription>
           {isSignUp
-            ? "Enter your details to get started."
+            ? inviteOnly
+              ? "Open your invite link and enter the email address it was issued to."
+              : "Enter your details to get started."
             : "Sign in with your email and password."}
         </CardDescription>
       </CardHeader>
@@ -210,12 +213,18 @@ export function AuthForm({ mode }: AuthFormProps) {
         </form>
       </CardContent>
       <CardFooter className="justify-center gap-1 text-sm text-muted-foreground">
-        <span>{isSignUp ? "Already have an account?" : "New here?"}</span>
-        <Button asChild variant="link" className="px-1">
-          <Link href={isSignUp ? "/sign-in" : "/sign-up"}>
-            {isSignUp ? "Sign in" : "Create an account"}
-          </Link>
-        </Button>
+        {inviteOnly && !isSignUp ? (
+          "Ask the workspace owner for an invitation."
+        ) : (
+          <>
+            <span>{isSignUp ? "Already have an account?" : "New here?"}</span>
+            <Button asChild variant="link" className="px-1">
+              <Link href={isSignUp ? "/sign-in" : "/sign-up"}>
+                {isSignUp ? "Sign in" : "Create an account"}
+              </Link>
+            </Button>
+          </>
+        )}
       </CardFooter>
     </Card>
   );

@@ -42,20 +42,30 @@ db:push` loads `.env.local`, prints the SQL, and applies it; it stops to ask onl
 changes. Production requires versioned migrations/baselining, not this development
 bootstrap.
 
+When running `pnpm dev` outside Vercel, the assistant also supports the
+older `agent_usage` table keyed by stream position. If `conversation` is
+missing, it stores the account, session ID, title and update time in
+`.eve/local-chats/index.sqlite` on this machine. Eve still stores the
+transcript. This mode does not change the database schema. Restart the dev
+server after upgrading the schema. The local history index is not imported
+into Postgres, so those chats will no longer appear in the sidebar.
+
 ```sh
 pnpm --filter reference-app dev
 ```
 
-Open http://localhost:3000 and sign up or sign in. Better Auth stores sessions in
-Neon; `app/dashboard/layout.tsx` and the private APIs validate them server-side,
+Open http://localhost:3000 for the ai-startup CLI homepage. Visit
+http://localhost:3000/sign-up to create an account or `/sign-in` to sign in.
+Better Auth stores sessions in Neon. `app/dashboard/layout.tsx` and the private APIs validate them server-side,
 and `/sign-in` and `/sign-up` send an already signed-in visitor to `/dashboard/agent`.
 `proxy.ts` only performs optimistic redirects. OAuth and email verification/reset
 delivery are not configured. Auth forms require JavaScript and wait for hydration
 before submitting.
 
-Routes are split by chrome: `app/(marketing)/` carries the landing page and the blog
-behind the minimal header, `app/(auth)/` holds the sign-in and sign-up forms, and
-everything under `app/dashboard/` renders full-bleed inside the shadcn `dashboard-01`
+The package site lives in `app/(labs)/`. Template sync excludes it so
+generated apps serve their own marketing page at `/`.
+The product, pricing, and blog pages share the layout in `app/(marketing)/`. The sign-in and
+sign-up forms live in `app/(auth)/`. Everything under `app/dashboard/` renders full-bleed inside the shadcn `dashboard-01`
 sidebar layout from `app/dashboard/layout.tsx`. `/dashboard` itself redirects to
 `/dashboard/agent`. The sidebar's account menu shows the signed-in user from the
 server session and signs out through Better Auth.
@@ -92,8 +102,8 @@ template itself — replace them.
 Supply a server-only `AI_GATEWAY_API_KEY` or valid linked-project
 `VERCEL_OIDC_TOKEN`. Restart the app and sign in: `/dashboard` redirects to
 `/dashboard/agent`, which renders `components/agent-chat.tsx`, built from the vendored
-shadcn message, bubble, and input-group primitives. Conversations are ephemeral:
-the app stores nothing about them, and reloading or leaving the page starts a new one. Model
+AI Elements components. The sidebar lists recent chats by last activity. Each
+chat has a URL, and reopening it replays the Eve stream from the start. Model
 calls incur usage charges. No automatic clone, `eve init`, Sandbox provisioning, or
 extra service is required for basic chat.
 
@@ -117,16 +127,30 @@ pauses the session and asks the user to approve another window. eve's other
 defaults still apply: no output-token cap, and sessions end after 30 idle days.
 Nothing here is a guaranteed spending cap.
 
-`agent/channels/eve.ts` exposes only health, the session routes, and the connection
-OAuth callback, and authenticates the session routes with the Better Auth session.
+`agent/channels/eve.ts` exposes health, sessions, schedules and the connection
+OAuth callback. Better Auth protects the session and schedule routes.
 The callback stays unauthenticated because eve puts a single-use capability token in
 its path and Vercel Connect completes authorizations server-side without a cookie;
-filtering it out makes a parked turn unresumable. Route auth alone does not scope a session to the
-user who started it, so the create response sets an HttpOnly cookie scoped to that session's
-routes and signed over the user and session ID (`lib/agent/owner.ts`), and the channel rejects
-a session without a valid one. Access expires after one hour. This is not transcript deletion:
-eve still keeps durable session state in Workflow until the session lifetime above ends. Consequential tools need server
-authorization; approval must not bypass session limits.
+filtering it out makes a parked turn unresumable. The channel associates each accepted Eve session with the
+signed-in user in the `conversation` table. Neon stores the session ID, owner,
+first 80 characters of the opening message, and last activity time. Eve stores
+the transcript in Workflow, subject to its session and retention settings.
+Run `pnpm db:push` against your development database before using this version.
+Earlier cookie-only conversations have no database entry and cannot be listed.
+
+## Personal schedules
+
+Ask the assistant “Every weekday at 9 AM, summarize the latest AI news with links.”
+Review the task, timing and time zone, then approve. Open `/dashboard/schedules`
+to run, pause, resume or delete it. Ask in chat to change the timing. Each run
+rechecks the creator's account and quota and starts a new chat. No email or push
+notification is sent. Connection tools must declare read-only behavior to run
+without review. A scheduled run cannot wait for approvals or sign-in.
+
+`agent/schedules/tasks.ts` uses Eve dynamic schedules. Vercel Schedules and
+Queues provide automatic delivery on Vercel. Plain `eve dev` keeps schedules
+in memory until restart and has no background clock. Use **Run now** locally.
+Self-hosted production requires a custom Eve schedule provider.
 
 ## Integrations (Vercel Connect)
 
@@ -158,28 +182,26 @@ vercel connect create notion --connection-method mcp --name ai-startup
 vercel connect create github --name ai-startup
 vercel connect create vercel --connection-method mcp --name ai-startup
 vercel connect create google --connection-method oauth --name ai-startup --data @google-oauth.json
-vercel connect create stripe --connection-method mcp --name reference-app
 vercel env pull
 ```
 
 Copy the UID the CLI prints into the catalog rather than assuming it.
 The commands above yield `notion/ai-startup`, `github/ai-startup`,
-`vercel/ai-startup`, `google/ai-startup`, and `stripe/reference-app`, not
+`vercel/ai-startup`, and `google/ai-startup`, not
 `mcp.notion.com/ai-startup`, `api.githubcopilot.com/ai-startup`,
-`gmailmcp.googleapis.com/ai-startup`, or `mcp.stripe.com/reference-app`.
+or `gmailmcp.googleapis.com/ai-startup`.
 
-GitHub, Google, and Stripe are the cases where the connector and the
-MCP server are registered separately. `github`, `google`, and `stripe`
+GitHub and Google are the cases where the connector and the
+MCP server are registered separately. `github` and `google`
 are Vercel-curated connectors for those products, and the user token each
-issues is what `https://api.githubcopilot.com/mcp/`,
-`https://gmailmcp.googleapis.com/mcp/v1`, and `https://mcp.stripe.com` accept as a bearer
+issues is what `https://api.githubcopilot.com/mcp/` and
+`https://gmailmcp.googleapis.com/mcp/v1` accept as a bearer
 credential, so the catalog entry holds the MCP URL and the connector only
 supplies the token. Registering GitHub's MCP URL as its own connector fails with
 `OAuth client creation failed`, because that path needs the provider to support
 dynamic client registration and GitHub does not. Google is customer-managed:
 you register the OAuth client with Google Cloud and pass `clientId` /
-`clientSecret` through `--data @<file>`. Stripe was created in the
-dashboard as `stripe/reference-app`.
+`clientSecret` through `--data @<file>`.
 
 Adding an integration is one `lib/integrations.ts` entry and one
 `vercel connect create`. For a service Vercel curates, name the service and

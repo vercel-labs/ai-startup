@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { neon } from "@neondatabase/serverless";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
+import { neonClient } from "../lib/db/neon.ts";
 import { projects } from "../lib/db/schema/projects.ts";
 
 // This test is opt-in via test:database and requires the development database.
@@ -21,12 +21,13 @@ async function execute(operation) {
 test("Drizzle project insert/read/delete round trip", {
   timeout: 30_000,
 }, async () => {
+  const connection = process.env.APP_DATABASE_URL || process.env.DATABASE_URL;
   assert.ok(
-    process.env.DATABASE_URL,
+    connection,
     "DATABASE_URL must be configured for the live database test",
   );
   const db = drizzle({
-    client: neon(process.env.DATABASE_URL),
+    client: neonClient(connection),
     schema: { projects },
   });
   const id = randomUUID();

@@ -1,5 +1,7 @@
 import { connect } from "@vercel/connect/eve";
 import { defineDynamic, defineMcpClientConnection } from "eve/connections";
+import { connectionDescription } from "@/lib/agent/discovery";
+import { CONNECT_ISSUER } from "@/lib/auth/issuer";
 import { readIntegrationStatuses } from "@/lib/connect";
 import { integrationIds, integrations } from "@/lib/integrations";
 
@@ -12,7 +14,12 @@ import { integrationIds, integrations } from "@/lib/integrations";
 // next message.
 export default defineDynamic(async (ctx) => {
   const principal = ctx.session.auth.current;
-  if (principal?.principalType !== "user") return null;
+  if (
+    principal?.principalType !== "user" ||
+    principal.authenticator !== "better-auth" ||
+    principal.issuer !== CONNECT_ISSUER
+  )
+    return null;
   // eve runs this before every model call. The status lookup is memoized per
   // turn, so each turn asks Connect once per integration, and a grant revoked
   // on the integrations page is gone from the next turn.
@@ -29,11 +36,17 @@ export default defineDynamic(async (ctx) => {
           id,
           defineMcpClientConnection({
             url,
-            description,
+            description: connectionDescription(id, description),
             // Stable, non-secret identity eve keys durable authorization
             // state on; the connector is exactly that.
             instanceKey: connector,
             auth: connect(connector),
+            // Only declared reads can proceed unattended. Unknown effects
+            // and writes require a person to review the exact call.
+            approval: ({ toolAnnotations }) =>
+              toolAnnotations?.readOnlyHint && !toolAnnotations.destructiveHint
+                ? "not-applicable"
+                : "user-approval",
           }),
         ];
       }),

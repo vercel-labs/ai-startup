@@ -564,3 +564,46 @@ test("a session no user started is not metered", async () => {
   }).consumeStream();
   assert.equal(seen[0].maxOutputTokens, MAX_OUTPUT_TOKENS);
 });
+
+test("legacy usage settles a streamed call on its own row, separate from Eve events", async () => {
+  const { drizzle } = await import("drizzle-orm/pg-proxy");
+  const { legacyCallMeter, recordLegacyUsage } = await import(
+    "../lib/billing/legacy-usage.ts"
+  );
+  const queries = [];
+  const db = drizzle(async (sql, params) => {
+    queries.push({ sql, params });
+    return { rows: [] };
+  });
+  const meter = legacyCallMeter(db, "owner", "session");
+  const { model } = streamingModel();
+  const result = streamText({ model: metered(model, meter), ...QUESTION });
+  await result.consumeStream();
+  assert.equal(queries.length, 2);
+  const [reserve, settle] = queries;
+  assert.doesNotMatch(reserve.sql, /usage_key|settled|on conflict/);
+  const [, line, index] = reserve.params;
+  assert.ok(line < 0);
+  assert.deepEqual(settle.params, [
+    2608,
+    1190,
+    "owner",
+    "session",
+    line,
+    index,
+  ]);
+  await recordLegacyUsage(db, {
+    sessionId: "session",
+    userId: "owner",
+    turnId: null,
+    streamLine: 3,
+    streamIndex: 0,
+    inputTokens: 3,
+    outputTokens: 4,
+  });
+  assert.match(
+    queries[2].sql,
+    /on conflict .*stream_line.*stream_index.*do nothing/,
+  );
+  assert.deepEqual(queries[2].params, ["session", 3, 0, null, "owner", 3, 4]);
+});

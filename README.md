@@ -6,13 +6,16 @@
 [![Apache-2.0 License](https://img.shields.io/badge/License-Apache--2.0-000?style=flat-square&labelColor=000&color=000)](#license)
 
 The source for [`ai-startup`](https://www.npmjs.com/package/ai-startup), a CLI
-that generates a deployable AI-native startup: a marketing site, email/password
-authentication, a dashboard, and an [eve](https://eve.dev) assistant. It then
-sets the app up on Vercel.
+that generates a subscription product or an invite-only internal workspace
+with an [Eve](https://eve.dev) assistant. It then sets the app up on Vercel.
 
 ```bash
 npx ai-startup
 ```
+
+Inside a generated project, run `npx ai-startup add` to add pages, features
+or connections. Search the add catalog for Eve channels and extensions.
+Coding agents can preview changes with `npx ai-startup add blog --json`.
 
 To use the CLI, read the [package README](packages/cli/README.md). This README
 covers working on the repository.
@@ -21,15 +24,17 @@ covers working on the repository.
 
 | Path | What it is |
 | --- | --- |
-| [`examples/reference-app`](examples/reference-app) | The hand-built Next.js app every template is copied from. Change the app here. |
+| [`examples/reference-app`](examples/reference-app) | The hand-built Next.js app that supplies the shared template. |
+| [`examples/custom-skills`](examples/custom-skills) | Optional in-chat skill authoring for internal workspaces using Eve and Vercel Blob. |
 | [`packages/cli`](packages/cli) | The `ai-startup` CLI: the feature catalog, the generator, the setup walkthrough, and the templates. |
 | [`packages/feature-kit`](packages/feature-kit) | The types that feature definitions are written against. Bundled into the CLI. |
 | [`packages/python`](packages/python) | The PyPI distribution, which runs the same CLI through Node. |
 | [`skills/ai-startup`](skills/ai-startup) | The agent skill that teaches coding agents to use the CLI. |
 | [`docs/engine-spec.md`](docs/engine-spec.md) | The design of the generator engine. |
 
-The templates in `packages/cli/templates` are generated from the reference app,
-so don't edit them by hand. Change the reference app, then sync:
+Edit the reference app for shared code or `packages/cli/templates/_authored/`
+for template-specific files like the internal workspace. Regenerate the
+packaged copies after editing the sources.
 
 ```bash
 cd packages/cli && node scripts/sync-templates.mjs
@@ -40,7 +45,7 @@ reference app differ, and packing the CLI runs that check first.
 
 ## Development
 
-You need Node.js 24 and pnpm 11. Install from the repository root:
+Use the latest Node.js LTS release (24 or newer) and pnpm 11. Install from the repository root:
 
 ```bash
 pnpm install
@@ -87,6 +92,37 @@ To run it without packing, build it and call the binary directly:
 cd packages/cli && pnpm build && node bin/ai-startup.mjs --help
 ```
 
+### Try the coding agent skill locally
+
+From the repository root, link the skill into a temporary project and install
+the local npm tarball there. Skill edits are live. Repack after CLI changes.
+
+```bash
+work=$(mktemp -d)
+mkdir -p "$work/.agents/skills" "$work/.claude/skills"
+ln -s "$PWD/skills/ai-startup" "$work/.agents/skills/ai-startup"
+ln -s "$PWD/skills/ai-startup" "$work/.claude/skills/ai-startup"
+(cd packages/cli && npm pack --silent --pack-destination "$work")
+npm install --prefix "$work" --no-audit --no-fund "$work"/ai-startup-*.tgz
+cd "$work" && git init -q
+ln -s node_modules/.bin/ai-startup ai-startup
+```
+
+Start Codex, Claude Code, or OpenCode there and try this prompt.
+
+> Use the ai-startup skill with `./ai-startup` for every command. Preview
+> an internal workspace called acme with GitHub and Notion. List the team
+> skills and show the command you ran. Stop after the preview.
+
+Expect `--mode internal`, `--json --summary`, three team skills, no blog or billing, and no
+`acme` directory. The preview doesn't provision services or connect accounts.
+
+For the full agent flow, the agent runs every command. It links the confirmed
+team, runs `setup --agent` and opens Marketplace for your decisions. It
+checks the connection with `--wait` and asks before a possible Production
+release. Owner sign-up opens privately in your browser. See the
+[agent setup protocol](packages/cli/README.md#agent-setup-protocol).
+
 ### Run the reference app
 
 To test the full flow, including Vercel setup, generate an app with the packed
@@ -104,8 +140,9 @@ explains each one, the schema, and the test suites. Then start it:
 pnpm --filter reference-app dev
 ```
 
-Open http://localhost:3000, sign up, and visit `/dashboard`. Point it at a
-development database, never production: `db:push` changes the schema directly.
+Open http://localhost:3000 for the package homepage. To try the dashboard,
+sign up at http://localhost:3000/sign-up and open `/dashboard`.
+Use a development database because `db:push` changes the schema directly.
 
 ## Releasing
 
@@ -131,3 +168,10 @@ development database, never production: `db:push` changes the schema directly.
 ## License
 
 [Apache-2.0](https://github.com/vercel-labs/ai-startup/blob/main/LICENSE)
+
+## Checking both CLI packages
+
+Run `pnpm test:cli` after `pnpm install` with Bash, npm and [uv](https://docs.astral.sh/uv/) available.
+The same check runs on pull requests and pushes to any branch. It installs fresh npm
+and Python packages in temporary directories, checks help and JSON output,
+generates a blog app and previews setup without provisioning services.

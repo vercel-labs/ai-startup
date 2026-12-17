@@ -18,8 +18,8 @@ surface. Everything else is a decision you get to make later.
 ## What that buys you
 
 The parts that are here are actually finished. Sessions are validated on the
-server, not guessed at in the browser. Conversations are not stored, and only
-the account that started one can read or continue it.
+server, not guessed at in the browser. You can reopen a saved chat from the
+sidebar and continue it from another device with the same account.
 The UI components are vendored into the repository rather than pulled from a
 package, which means you can open them and change them.
 

@@ -1,6 +1,5 @@
 import "server-only";
 import { and, eq, gte, sql } from "drizzle-orm";
-import type { CallMeter } from "@/lib/billing/meter";
 import {
   effectivePlan,
   monthStart,
@@ -8,15 +7,23 @@ import {
   type Quota,
   quotaFor,
 } from "@/lib/billing/entitlement";
+import type { CallMeter } from "@/lib/billing/meter";
 import { readSubscription } from "@/lib/billing/subscription";
 import { getDb } from "@/lib/db";
+import { developmentSchema } from "@/lib/db/development";
 import { agentUsage } from "@/lib/db/schema/billing";
+import { legacyCallMeter, recordLegacyUsage } from "./legacy-usage";
 
 // Meters the session's model calls through agent/agent.ts's model. A call's
 // row holds its reservation until the provider reports usage.
 export function callMeter(userId: string, sessionId: string): CallMeter {
   return {
     async reserve(callKey, charge) {
+      if ((await developmentSchema()).legacyUsage)
+        return legacyCallMeter(getDb(), userId, sessionId).reserve(
+          callKey,
+          charge,
+        );
       await getDb()
         .insert(agentUsage)
         .values({
@@ -28,6 +35,11 @@ export function callMeter(userId: string, sessionId: string): CallMeter {
         });
     },
     async settle(callKey, charge) {
+      if ((await developmentSchema()).legacyUsage)
+        return legacyCallMeter(getDb(), userId, sessionId).settle(
+          callKey,
+          charge,
+        );
       await getDb()
         .update(agentUsage)
         .set({ ...charge, settled: true })
@@ -51,6 +63,8 @@ export async function recordUsage(entry: {
   inputTokens: number;
   outputTokens: number;
 }): Promise<void> {
+  if ((await developmentSchema()).legacyUsage)
+    return recordLegacyUsage(getDb(), entry);
   const { streamLine, streamIndex, ...row } = entry;
   await getDb()
     .insert(agentUsage)

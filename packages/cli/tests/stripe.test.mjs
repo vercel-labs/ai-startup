@@ -80,11 +80,15 @@ test("writing a local variable replaces in place, appends when absent, and keeps
   assert.match(text, /^BETTER_AUTH_SECRET=keep$/m);
   assert.match(text, /^STRIPE_SECRET_KEY=sk_test_1$/m);
   assert.equal(statSync(join(dir, ".env.local")).mode & 0o777, 0o600);
-  assert.deepEqual(readLocalEnv(dir), {
-    BETTER_AUTH_SECRET: "keep",
-    STRIPE_WEBHOOK_SECRET: "whsec_new",
-    STRIPE_SECRET_KEY: "sk_test_1",
-  });
+  // Node 26 returns a null-prototype dictionary from util.parseEnv.
+  assert.deepEqual(
+    { ...readLocalEnv(dir) },
+    {
+      BETTER_AUTH_SECRET: "keep",
+      STRIPE_WEBHOOK_SECRET: "whsec_new",
+      STRIPE_SECRET_KEY: "sk_test_1",
+    },
+  );
   assert.deepEqual(readLocalEnv(join(dir, "missing")), {});
 });
 

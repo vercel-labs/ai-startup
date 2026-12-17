@@ -1,0 +1,89 @@
+name: CLI validation
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 8 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ["22.13.1", "24", "26"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm --filter ai-startup... install --frozen-lockfile
+      - name: Install the npm tarball outside the workspace
+        shell: bash
+        working-directory: packages/cli
+        run: |
+          tarball=$(npm pack --silent --pack-destination "$RUNNER_TEMP" | tail -1)
+          npm install --prefix "$RUNNER_TEMP/packed" --no-audit --no-fund "$RUNNER_TEMP/$tarball"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Generate and preview with all four package manager choices
+        run: node scripts/check-packed-cli.mjs "${{ runner.temp }}/packed/node_modules/ai-startup/bin/ai-startup.mjs"
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        features: [none, all]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: sample
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm --filter ai-startup... install --frozen-lockfile
+      - run: pnpm --dir packages/cli build
+      - name: Generate an independent app
+        run: |
+          args=(--features none --no-integrations)
+          if [[ "${{ matrix.features }}" == all ]]; then args=(--all-features --all-integrations); fi
+          node packages/cli/bin/ai-startup.mjs "$RUNNER_TEMP/sample" --package-manager npm --yes --no-install --no-setup --no-git "${args[@]}"
+      - name: Check the schema before and after a migration, then build
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/sample
+          STRIPE_SECRET_KEY: sk_test_placeholder
+          STRIPE_WEBHOOK_SECRET: whsec_placeholder
+          NEXT_TELEMETRY_DISABLED: "1"
+          EVE_TELEMETRY_DISABLED: "1"
+        run: |
+          cd "$RUNNER_TEMP/sample"
+          npm install --no-audit --no-fund
+          status=0
+          npm run db:check || status=$?
+          test "$status" = 3
+          npm run db:generate
+          npm run db:migrate
+          npm run db:check
+          npm run typecheck
+          npm run build

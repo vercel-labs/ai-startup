@@ -3,19 +3,21 @@
 // environment, which the Stripe CLI honours ahead of `--api-key` and
 // `stripe login`; it is never placed in argv and never printed.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseEnv as parseLocalFile } from "node:util";
 import { which } from "./process.ts";
+import { atomicWrite } from "./progress.ts";
 
 export function stripeInstalled(): boolean {
   return which("stripe") !== null;
 }
 
 /** Parses `.env.local` into key/value pairs. Values are unquoted; comments and blanks are skipped. */
-export function readLocalEnv(cwd: string): Record<string, string> {
+export function readLocalEnv(cwd: string): Record<string, string | undefined> {
   const path = join(cwd, ".env.local");
   if (!existsSync(path)) return {};
-  return parseEnv(readFileSync(path, "utf8"));
+  return parseLocalFile(readFileSync(path, "utf8"));
 }
 
 export function parseEnv(source: string): Record<string, string> {
@@ -42,9 +44,9 @@ export function writeLocalEnv(cwd: string, key: string, value: string): void {
   const current = existsSync(path) ? readFileSync(path, "utf8") : "";
   const pattern = new RegExp(`^(?:export\\s+)?${key}\\s*=.*$`, "m");
   const next = pattern.test(current)
-    ? current.replace(pattern, `${key}=${value}`)
+    ? current.replace(pattern, () => `${key}=${value}`)
     : `${current.trimEnd()}${current.trim() === "" ? "" : "\n\n"}${key}=${value}\n`;
-  writeFileSync(path, next, { encoding: "utf8", mode: 0o600 });
+  atomicWrite(path, next);
 }
 
 /**

@@ -5,6 +5,8 @@ import { getEnv, returnOrigin } from "../lib/env.ts";
 const keys = [
   "NODE_ENV",
   "APP_URL",
+  "APP_DATABASE_URL",
+  "APP_DATABASE_URL_UNPOOLED",
   "DATABASE_URL",
   "DATABASE_URL_UNPOOLED",
   "BETTER_AUTH_SECRET",
@@ -171,4 +173,37 @@ test("hosted pages return to the signed-in host only when the platform reported 
   ]) {
     assert.equal(returnOrigin(origin, env), "https://reference.example.com");
   }
+});
+
+test("database overrides keep schema tooling on the selected branch", () => {
+  process.env.BETTER_AUTH_URL = "https://demo.example.com";
+  process.env.DATABASE_URL_UNPOOLED = "postgres://owner@old.neon.tech/db";
+  process.env.APP_DATABASE_URL = "postgres://owner:test@new.neon.tech/db";
+  assert.equal(getEnv().DATABASE_URL, process.env.APP_DATABASE_URL);
+  assert.equal(getEnv().DATABASE_URL_UNPOOLED, undefined);
+  process.env.APP_DATABASE_URL_UNPOOLED =
+    "postgres://owner:test@direct.neon.tech/db";
+  assert.equal(
+    getEnv().DATABASE_URL_UNPOOLED,
+    process.env.APP_DATABASE_URL_UNPOOLED,
+  );
+});
+
+test("only passwordless Neon connections use a lazy integration password", async () => {
+  const { neonPassword } = await import("../lib/db/neon.ts");
+  const base = "postgres://owner@ep-example.us-east-1.aws.neon.tech/app";
+  assert.equal(typeof neonPassword(`${base}?sslmode=require`), "function");
+  assert.equal(
+    neonPassword("postgres://user:example@db.neon.tech/app"),
+    undefined,
+  );
+  assert.equal(neonPassword("postgres://localhost/app"), undefined);
+  assert.equal(
+    neonPassword("postgres://user@db.neon.tech.example.com/app"),
+    undefined,
+  );
+  assert.throws(
+    () => neonPassword(`${base}?host=other.example`),
+    /Vercel Neon/,
+  );
 });

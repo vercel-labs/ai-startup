@@ -22,6 +22,7 @@ export type Anchor =
   | "landing-sections"
   | "dashboard-gate"
   | "agent-admission"
+  | "schedule-admission"
   | "agent-model"
   | "db-tables";
 
@@ -39,6 +40,7 @@ export const ANCHORS: readonly Anchor[] = [
   "nav",
   "next-config",
   "providers",
+  "schedule-admission",
   "schema-exports",
   "sidebar-nav",
 ];

@@ -1,10 +1,8 @@
-// Colour and glyph primitives. Everything degrades to plain ASCII text when
-// the stream is not a terminal or NO_COLOR is set, because the same functions
-// render both the interactive UI and the piped/CI transcript.
+// Inherit the terminal palette and background. NO_COLOR also disables emphasis.
 
 const env = process.env;
 
-export const colorEnabled =
+const emphasisEnabled =
   !env.NO_COLOR &&
   env.TERM !== "dumb" &&
   (env.FORCE_COLOR === "1" || Boolean(process.stdout.isTTY));
@@ -14,38 +12,20 @@ export const unicodeEnabled =
 
 function wrap(open: number, close: number) {
   return (text: string) =>
-    colorEnabled ? `\u001B[${open}m${text}\u001B[${close}m` : text;
+    emphasisEnabled ? `\u001B[${open}m${text}\u001B[${close}m` : text;
 }
 
 export const bold = wrap(1, 22);
-export const dim = wrap(2, 22);
-export const italic = wrap(3, 23);
 export const underline = wrap(4, 24);
-export const inverse = wrap(7, 27);
-export const red = wrap(31, 39);
-export const green = wrap(32, 39);
-export const yellow = wrap(33, 39);
-export const blue = wrap(34, 39);
-export const magenta = wrap(35, 39);
-export const cyan = wrap(36, 39);
-export const gray = wrap(90, 39);
 
 function glyph(fancy: string, plain: string) {
   return unicodeEnabled ? fancy : plain;
 }
 
 export const S = {
-  bar: glyph("│", "|"),
-  barStart: glyph("┌", "+"),
-  barEnd: glyph("└", "+"),
-  corner: glyph("├", "+"),
   connect: glyph("─", "-"),
-  step: glyph("◆", "*"),
-  stepDone: glyph("◇", "o"),
-  radioOn: glyph("●", "(*)"),
-  radioOff: glyph("○", "( )"),
-  checkOn: glyph("◼", "[x]"),
-  checkOff: glyph("◻", "[ ]"),
+  checkOn: glyph("✓", "x"),
+  checkOff: glyph("○", "-"),
   success: glyph("✔", "OK"),
   failure: glyph("✖", "X"),
   warning: glyph("▲", "!"),

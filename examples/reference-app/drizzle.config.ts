@@ -14,6 +14,7 @@ export default defineConfig({
   // Only manage application-owned tables; extend explicitly with later features.
   tablesFilter: [
     "projects",
+    "conversation",
     "user",
     "session",
     "account",
