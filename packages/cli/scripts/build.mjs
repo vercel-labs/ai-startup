@@ -21,7 +21,10 @@ const options = {
   target: "node22.13",
   sourcemap: false,
   legalComments: "none",
-  // Node builtins only; the CLI ships with no runtime dependencies.
+  // Bundled cross-spawn resolves Windows command shims and requires Node builtins.
+  banner: {
+    js: 'import {createRequire} from "node:module"; const require = createRequire(import.meta.url);',
+  },
   packages: "bundle",
   logLevel: "info",
 };

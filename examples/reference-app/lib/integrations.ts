@@ -10,7 +10,6 @@
 // copy the UID the CLI prints; it is not always `<host>/<name>`:
 //   vercel connect create notion --connection-method mcp --name ai-startup
 //   vercel connect create google --connection-method oauth --name ai-startup --data @google-oauth.json
-//   vercel connect create stripe --connection-method mcp --name reference-app
 export const integrations = {
   vercel: {
     name: "Vercel",
@@ -42,13 +41,6 @@ export const integrations = {
       "Search and read Gmail messages, threads, drafts, and labels, and create draft emails.",
     url: "https://gmailmcp.googleapis.com/mcp/v1",
     connector: "google/ai-startup",
-  },
-  stripe: {
-    name: "Stripe",
-    description:
-      "Manage customers, payments, invoices, subscriptions, products, and other Stripe billing data.",
-    url: "https://mcp.stripe.com",
-    connector: "stripe/reference-app",
   },
 } as const;
 

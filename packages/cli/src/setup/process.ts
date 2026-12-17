@@ -2,9 +2,11 @@
 // argv is shown before it runs, and nothing sensitive is ever passed in argv,
 // because argv is visible to every process on the machine.
 
-import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import spawn from "cross-spawn";
+import { VERSION } from "../version.ts";
 
 export interface RunResult {
   code: number;
@@ -31,8 +33,13 @@ export interface RunOptions {
   capture?: boolean;
   /** Written to the child's stdin and never logged. */
   stdin?: string;
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
   timeoutMs?: number;
+}
+
+let verbose = false;
+export function setVerbose(enabled: boolean) {
+  verbose = enabled;
 }
 
 let childTerminal: NodeJS.WriteStream = process.stdout;
@@ -51,6 +58,7 @@ export function run(
   options: RunOptions,
 ): Promise<RunResult> {
   return new Promise((resolve) => {
+    const started = Date.now();
     const child = spawn(command, argv, {
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
@@ -75,14 +83,18 @@ export function run(
     });
 
     if (options.stdin !== undefined && child.stdin) {
+      child.stdin.on("error", () => {}); // A command can exit before consuming stdin.
       child.stdin.end(options.stdin);
     }
 
+    let force: NodeJS.Timeout | undefined;
     let timedOut = false;
     const timer = options.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
           child.kill("SIGTERM");
+          force = setTimeout(() => child.kill("SIGKILL"), 3000);
+          force.unref();
         }, options.timeoutMs)
       : undefined;
 
@@ -93,7 +105,16 @@ export function run(
     const ignoreInterrupt = () => {};
     if (options.interactive) process.on("SIGINT", ignoreInterrupt);
 
+    let finished = false;
     const finish = (result: RunResult) => {
+      if (finished) return;
+      finished = true;
+      if (force) clearTimeout(force);
+      if (timedOut) result.code = 124;
+      if (verbose)
+        process.stderr.write(
+          `   ·  ${command}  ${Date.now() - started}ms  exit ${result.code}\n`,
+        );
       if (timer) clearTimeout(timer);
       if (options.interactive) process.off("SIGINT", ignoreInterrupt);
       resolve(result);
@@ -122,12 +143,74 @@ export function run(
   });
 }
 
+// Only callers that perform a read use this wrapper. A timeout on a write
+// says nothing about whether the provider received it.
+export async function readVercel(
+  cwd: string,
+  argv: string[],
+  timeoutMs = 20000,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const result = await run("vercel", argv, { cwd, timeoutMs });
+    if (
+      attempt === 2 ||
+      result.cancelled ||
+      result.missing ||
+      result.code === 0 ||
+      (result.code !== 124 &&
+        !/ECONNRESET|EAI_AGAIN|ETIMEDOUT|HTTP (?:408|50[0234])\b/i.test(
+          result.stderr,
+        ))
+    )
+      return result;
+    await wait(500 * 2 ** attempt);
+  }
+}
+
 /** Renders argv the way a user would type it, quoting only what needs it. */
 export function formatCommand(command: string, argv: string[]): string {
   const quoted = argv.map((argument) =>
     /^[\w@./:=-]+$/.test(argument) ? argument : JSON.stringify(argument),
   );
   return [command, ...quoted].join(" ");
+}
+
+/** Keep a local launcher usable after cd. npm's transient cache may disappear. */
+export function cliCommand(argv: string[]) {
+  const entry = process.argv[1];
+  if (!entry || /[\\/]_npx[\\/]/.test(entry))
+    return formatCommand("npx", [`ai-startup@${VERSION}`, ...argv]);
+  return formatCommand("node", [resolve(entry), ...argv]);
+}
+
+export function browserOpener() {
+  if (
+    process.platform === "linux" &&
+    !process.env.DISPLAY &&
+    !process.env.WAYLAND_DISPLAY
+  )
+    return null;
+  return which(
+    process.platform === "darwin"
+      ? "open"
+      : process.platform === "win32"
+        ? "rundll32"
+        : "xdg-open",
+  );
+}
+
+/** Only use for public provider pages or the private local handoff file. */
+export async function openBrowser(cwd: string, target: string) {
+  const opener = browserOpener();
+  if (!opener) return false;
+  const opened = await run(
+    opener,
+    process.platform === "win32"
+      ? ["url.dll,FileProtocolHandler", target]
+      : [target],
+    { cwd, timeoutMs: 15000 },
+  );
+  return opened.code === 0;
 }
 
 export function which(command: string): string | null {

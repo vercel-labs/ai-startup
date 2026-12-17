@@ -57,6 +57,11 @@ export type Env = z.infer<typeof envSchema>;
 
 export function getEnv(): Env {
   const source = { ...process.env };
+  // Never mix an explicit database with the integration's direct URL.
+  if (source.APP_DATABASE_URL) {
+    source.DATABASE_URL = source.APP_DATABASE_URL;
+    source.DATABASE_URL_UNPOOLED = source.APP_DATABASE_URL_UNPOOLED;
+  }
   // A deployment receives its hostnames only when Vercel creates it, and it
   // answers on all of them: its own generated URL, the git branch alias, and
   // the project's production domain. Trust platform configuration, never the

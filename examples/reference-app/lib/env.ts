@@ -59,6 +59,11 @@ export type Env = z.infer<typeof envSchema>;
 
 export function getEnv(): Env {
   const source = { ...process.env };
+  // Never mix an explicit database with the integration's direct URL.
+  if (source.APP_DATABASE_URL) {
+    source.DATABASE_URL = source.APP_DATABASE_URL;
+    source.DATABASE_URL_UNPOOLED = source.APP_DATABASE_URL_UNPOOLED;
+  }
   // A deployment receives its hostnames only when Vercel creates it, and it
   // answers on all of them: its own generated URL, the git branch alias, and
   // the project's production domain. Trust platform configuration, never the
@@ -87,6 +92,24 @@ export function getEnv(): Env {
     ]
       .filter((origin) => origin)
       .join(",");
+  }
+  // Local agent development can run with billing disabled.
+  if (
+    source.NODE_ENV === "development" &&
+    source.VERCEL !== "1" &&
+    (!envSchema.shape.STRIPE_SECRET_KEY.safeParse(source.STRIPE_SECRET_KEY)
+      .success ||
+      !envSchema.shape.STRIPE_WEBHOOK_SECRET.safeParse(
+        source.STRIPE_WEBHOOK_SECRET,
+      ).success)
+  ) {
+    return envSchema
+      .omit({ STRIPE_SECRET_KEY: true, STRIPE_WEBHOOK_SECRET: true })
+      .extend({
+        STRIPE_SECRET_KEY: z.literal(""),
+        STRIPE_WEBHOOK_SECRET: z.literal(""),
+      })
+      .parse({ ...source, STRIPE_SECRET_KEY: "", STRIPE_WEBHOOK_SECRET: "" });
   }
   const result = envSchema.safeParse(source);
   if (!result.success) {

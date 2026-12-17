@@ -7,3 +7,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## CLI regression checks
+
+After making changes, run `pnpm test:cli` from the repository root before handing off the work. Fix regressions introduced by the changes and rerun the check. Report any remaining failures or blockers.

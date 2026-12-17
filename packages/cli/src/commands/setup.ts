@@ -1,26 +1,29 @@
 // `ai-startup setup` — the walkthrough on its own, for a project that already
 // exists. Safe to run repeatedly: every step checks the real state first.
 
-import { resolve } from "node:path";
-import { flagBool, type ParsedArgs } from "../args.ts";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { ArgError, flagBool, flagString, type ParsedArgs } from "../args.ts";
 import { sendChildOutputToStderr } from "../setup/process.ts";
 import {
   printOutcomes,
   readProjectState,
   runWalkthrough,
+  setupIncomplete,
 } from "../setup/walkthrough.ts";
 import { failure, intro, log, narrateToStderr, outro } from "../tui/output.ts";
 import { isInteractive, setPromptStreams } from "../tui/prompt.ts";
 
 export async function setupCommand(args: ParsedArgs): Promise<number> {
-  const asJson = flagBool(args, "json") === true;
+  const agent = flagBool(args, "agent") === true;
+  const asJson = agent || flagBool(args, "json") === true;
   if (asJson) {
     narrateToStderr();
     sendChildOutputToStderr();
     setPromptStreams({ input: process.stdin, output: process.stderr });
   }
 
-  const assumeYes = flagBool(args, "yes") === true;
+  const assumeYes = agent || flagBool(args, "yes") === true;
   const dryRun = flagBool(args, "dry-run") === true;
   const root = resolve(process.cwd(), args.positional[0] ?? ".");
   const state = readProjectState(root);
@@ -42,37 +45,97 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
-  intro(
-    "ai-startup",
-    "Each step shows the exact command before it runs. Skip anything you want to handle yourself; nothing is provisioned without you saying yes to that command.",
-    { meta: `setup · ${state.projectName} · ${root}` },
-  );
+  let oauthFile = flagString(args, "oauth-file");
+  if (oauthFile !== undefined) {
+    try {
+      oauthFile = realpathSync(oauthFile);
+      const path = relative(realpathSync(root), oauthFile);
+      if (
+        (!isAbsolute(path) && !path.startsWith(`..${sep}`)) ||
+        !oauthFile.endsWith(".json") ||
+        !statSync(oauthFile).isFile()
+      )
+        throw new Error();
+    } catch {
+      throw new ArgError(
+        "Choose an OAuth client JSON file outside the project.",
+      );
+    }
+  }
+
+  intro("setup", state.projectName);
+  if (agent && !dryRun)
+    log("Agent-led setup. Browser approvals stay with you.");
+  else if (!dryRun && assumeYes)
+    log("Running setup without prompts. Services may incur charges.");
+  else if (!dryRun)
+    log(
+      "Review each command before running it. You can skip a step and resume later.",
+    );
 
   const outcomes = await runWalkthrough({
     state,
+    agent: agent
+      ? {
+          open: Boolean(flagBool(args, "open")),
+          wait: Boolean(flagBool(args, "wait")),
+          allowDeploy: Boolean(flagBool(args, "allow-deploy")),
+          allowLiveStripe: Boolean(flagBool(args, "allow-live-stripe")),
+          oauthFile,
+        }
+      : undefined,
     assumeYes,
     dryRun,
   });
-  printOutcomes(outcomes);
+  if (!agent) printOutcomes(outcomes, root, dryRun);
 
-  const failed = outcomes.filter((outcome) => outcome.status === "failed");
+  const incomplete = setupIncomplete(outcomes);
+  const waiting = outcomes.find((step) => step.status === "waiting");
+  const internal = state.features.includes("internal");
+  const paused = outcomes.some((step) => step.status === "stopped");
+  const status = () => {
+    if (incomplete) return "failed";
+    if (waiting)
+      return waiting.action?.kind === "agent"
+        ? "needs_agent"
+        : "waiting_for_user";
+    if (dryRun) return "preview";
+    return paused ? "paused" : "complete";
+  };
   if (asJson) {
     writeJson({
-      ok: failed.length === 0,
+      ok: !incomplete && !waiting && !paused,
+      status: agent ? status() : undefined,
+      step: waiting?.id,
+      action: waiting?.action,
+      onboarding:
+        agent && internal && status() === "complete"
+          ? {
+              id: "workspace-owner",
+              status: "unverified",
+              instructions:
+                "For a new workspace, confirm the owner email and matching database, then use ai-startup owner to open private sign-up.",
+            }
+          : undefined,
       root,
       projectName: state.projectName,
       dryRun,
       outcomes,
     });
   }
-  if (failed.length > 0) {
-    log(
-      "Fix the failures above and run this again; completed steps are detected and skipped.",
-    );
-    outro("Setup finished with failures.");
+  if (incomplete) {
+    outro("Setup is incomplete.");
     return 1;
   }
-  outro("Setup finished.");
+  if (paused || waiting) {
+    outro("Setup paused.");
+    return 0;
+  }
+  if (!dryRun && internal && !agent)
+    log(
+      `For a new workspace, run ${state.packageManager} run workspace:owner from the project directory to invite the owner.`,
+    );
+  outro(dryRun ? "Setup preview finished." : "Setup finished.");
   return 0;
 }
 

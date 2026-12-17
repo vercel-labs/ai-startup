@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   cutShort,
-  stoppedByApp,
+  appStopReason,
+  quotaExceeded,
   transcriptMessages,
   unsentText,
 } from "../lib/agent/turn.ts";
+
+import {
+  connectionDescription,
+  focusDiscovery,
+} from "../lib/agent/discovery.ts";
 
 const started = {
   type: "turn.started",
@@ -27,7 +33,7 @@ test("a hook's cancel, as eve sends it, reads as stopped by the app", () => {
       scope: { turnId: "turn_0" },
     },
   ];
-  assert.equal(stoppedByApp(events, "turn_0"), true);
+  assert.equal(appStopReason(events, "turn_0"), "unknown");
 });
 
 test("a hook's cancel named the way eve documents it reads as stopped by the app", () => {
@@ -42,7 +48,7 @@ test("a hook's cancel named the way eve documents it reads as stopped by the app
       },
     },
   ];
-  assert.equal(stoppedByApp(events, "turn_0"), true);
+  assert.equal(appStopReason(events, "turn_0"), "quota");
 });
 
 test("the user's own Stop is not reported as the app's", () => {
@@ -57,7 +63,7 @@ test("the user's own Stop is not reported as the app's", () => {
       },
     },
   ];
-  assert.equal(stoppedByApp(events, "turn_0"), false);
+  assert.equal(appStopReason(events, "turn_0"), undefined);
 });
 
 test("a completed turn, or another turn's cancel, is not a stop", () => {
@@ -71,8 +77,8 @@ test("a completed turn, or another turn's cancel, is not a stop", () => {
       data: { outcome: "completed", turnId: "turn_1" },
     },
   ];
-  assert.equal(stoppedByApp(events, "turn_1"), false);
-  assert.equal(stoppedByApp(events, "turn_2"), false);
+  assert.equal(appStopReason(events, "turn_1"), undefined);
+  assert.equal(appStopReason(events, "turn_2"), undefined);
 });
 
 function settledCall(turnId, runId, finishReason) {
@@ -275,4 +281,248 @@ test("a reply eve continued past the cap reads as cut short only if every contin
     ),
   ];
   assert.equal(cutShort(exhausted, "turn_0"), true);
+});
+
+test("schedule times preserve the creator's wall clock and exact complex patterns", async () => {
+  const { scheduleTiming } = await import("../lib/agent/schedule-display.ts");
+  assert.equal(
+    scheduleTiming({ type: "delay", minutes: 1 }),
+    "1 minute after approval",
+  );
+  assert.equal(
+    scheduleTiming({
+      type: "single",
+      at: "2027-01-01T00:05",
+      timezone: "Asia/Tokyo",
+    }),
+    "Jan 1, 2027 at 12:05 AM · Asia/Tokyo",
+  );
+  assert.equal(
+    scheduleTiming({ type: "cron", cron: "30 13 * * 1" }),
+    "Every Monday at 1:30 PM · UTC",
+  );
+  assert.equal(
+    scheduleTiming({ type: "cron", cron: "*/15 8-17 * * 1-5" }),
+    "Cron · */15 8-17 * * 1-5 · UTC",
+  );
+});
+
+test("local chat history preserves ownership, pagination and delivery order", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { chatIndex } = await import("../lib/agent/local-chats.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const chats = chatIndex(db);
+  let now = 0;
+  t.mock.method(Date, "now", () => ++now);
+  chats.record("alice", "one", "Original");
+  chats.record("alice", "two", "Recent");
+  chats.record("bob", "one", "Other");
+  chats.touch("bob", "one");
+  assert.equal(chats.owns("alice", "one"), true);
+  assert.equal(chats.owns("bob", "one"), false);
+  assert.deepEqual(chats.recent("bob", 0, 10), []);
+  assert.deepEqual(chats.recent("alice", 0, 1), [
+    { id: "two", title: "Recent" },
+  ]);
+  assert.deepEqual(chats.recent("alice", 1, 1), [
+    { id: "one", title: "Original" },
+  ]);
+  chats.touch("alice", "one");
+  assert.equal(chats.recent("alice", 0, 1)[0].id, "one");
+});
+
+test("chat failures explain the next step without displaying raw errors", async (t) => {
+  const { ClientError } = await import("eve/client");
+  const { requestFailure, replyFailure } = await import(
+    "../lib/agent/errors.ts"
+  );
+  const failure = (status, code) =>
+    requestFailure(
+      new ClientError(status, JSON.stringify({ code, error: "private data" })),
+    );
+  assert.match(failure(401), /Sign in/);
+  assert.match(failure(403, "quota_exceeded"), /tokens/);
+  assert.match(failure(403, "plan_required"), /plan/);
+  assert.match(failure(403, "session_not_found"), /your account/);
+  assert.equal(
+    failure(410, "session_expired"),
+    "This chat has expired. Start a new chat.",
+  );
+  assert.match(failure(409, "session_stranded"), /version.*new chat/);
+  assert.match(
+    failure(409, "session_version_unsupported"),
+    /version.*new chat/,
+  );
+  assert.match(failure(429), /Wait/);
+  assert.match(failure(503, "chat_index_failed"), /accepted/);
+  assert.doesNotMatch(failure(403), /private data/);
+  assert.doesNotMatch(failure(500), /private data/);
+  const previous = process.env.NODE_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+  const message = 'Failed query: insert into "agent_usage" private data';
+  process.env.NODE_ENV = "development";
+  assert.match(replyFailure(message), /db:check/);
+  assert.doesNotMatch(replyFailure(message), /private data/);
+  process.env.NODE_ENV = "production";
+  assert.doesNotMatch(replyFailure(message), /db:check|private data/);
+  const testMode = replyFailure(
+    "This team uses billing test mode. private data",
+  );
+  assert.match(testMode, /AI Gateway.*live billing/);
+  assert.doesNotMatch(testMode, /private data|retry/);
+});
+
+test("only unattributed stops with usage in this turn need a quota check", () => {
+  const usage = { type: "usage.recorded", scope: { turnId: "turn_0" } };
+  const reason = (cause, spend = usage) =>
+    appStopReason(
+      [
+        started,
+        spend,
+        {
+          type: "turn.settled",
+          data: { outcome: "cancelled", turnId: "turn_0", cause },
+        },
+      ],
+      "turn_0",
+    );
+  assert.equal(reason(), "check-quota");
+  assert.equal(
+    reason(undefined, { ...usage, scope: { turnId: "turn_1" } }),
+    "unknown",
+  );
+  assert.equal(reason({ hook: "maintenance" }), "unknown");
+  assert.equal(reason({ deliveryId: "stop" }), undefined);
+  assert.equal(reason({ hook: "usage" }), "quota");
+});
+
+test("a cause-less stop only reports quota when confirmed for the signed-in user", async (t) => {
+  const controller = new AbortController();
+  const responses = [
+    Response.json({ exceeded: true }),
+    Response.json({ exceeded: false }),
+    Response.json({ exceeded: true }, { status: 401 }),
+    new Response("unavailable"),
+  ];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({ url, options });
+    const response = responses.shift();
+    if (!response) throw Error("offline");
+    return response;
+  });
+  for (const expected of [true, false, false, false, false]) {
+    assert.equal(await quotaExceeded(controller.signal), expected);
+  }
+  assert.deepEqual(requests[0], {
+    url: "/api/billing/quota",
+    options: { cache: "no-store", signal: controller.signal },
+  });
+});
+
+const search = { type: "function", name: "eve__search", inputSchema: {} };
+const call = { type: "function", name: "eve__tool", inputSchema: {} };
+const fetchPage = {
+  tool: "notion__notion-fetch",
+  signature: "notion__notion-fetch(input: { id: string })",
+};
+function lookup(id, query, results) {
+  return [
+    {
+      role: "assistant",
+      content: [
+        {
+          type: "tool-call",
+          toolName: search.name,
+          toolCallId: id,
+          input: { query },
+        },
+      ],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolName: search.name,
+          toolCallId: id,
+          output: { type: "json", value: { results, remaining: 2 } },
+        },
+      ],
+    },
+  ];
+}
+
+test("Notion advertises a direct page fetch and discovery requests small result sets", () => {
+  assert.match(
+    connectionDescription("notion", "Notion"),
+    /eve__tool\(\{ name: "notion__notion-fetch", input: \{ id \}/,
+  );
+  assert.equal(connectionDescription("github", "GitHub"), "GitHub");
+  const { tools } = focusDiscovery({ prompt: [], tools: [search, call] });
+  assert.deepEqual(tools[0].inputSchema.required, ["query", "limit"]);
+  assert.equal(tools[0].inputSchema.properties.limit.maximum, 3);
+  assert.equal(tools[1], call);
+});
+
+test("exact or overlapping searches reuse signatures and move on to execution", () => {
+  const matches = [
+    fetchPage,
+    ...Array.from({ length: 9 }, (_, i) => ({
+      tool: "notion__other" + i,
+      signature: "details",
+    })),
+  ];
+  const first = lookup("a", "notion__ fetch page", matches);
+  const tools = [search, call];
+  const exact = focusDiscovery({
+    tools,
+    prompt: lookup("b", fetchPage.tool, [fetchPage]),
+  });
+  assert.deepEqual(exact.tools, [call]);
+  const targeted = focusDiscovery({
+    tools,
+    prompt: lookup("fetch", "notion__fetch", matches),
+  });
+  assert.deepEqual(targeted.tools, [call]);
+  assert.deepEqual(targeted.prompt[1].content[0].output.value.results, [
+    fetchPage,
+  ]);
+
+  const repeated = lookup("c", "notion__ get page", [fetchPage]);
+  const { prompt, tools: next } = focusDiscovery({
+    tools,
+    prompt: [...first, ...repeated],
+  });
+  const firstResult = prompt[1].content[0].output.value;
+  assert.equal(firstResult.results.length, 3);
+  assert.equal(firstResult.remaining, 9);
+  assert.deepEqual(firstResult.results[0], fetchPage);
+  assert.deepEqual(prompt[3].content[0].output.value.results, [
+    { tool: fetchPage.tool, alreadyListed: true },
+  ]);
+  assert.deepEqual(next, [call]);
+  assert.equal(matches.length, 10);
+  const read = {
+    role: "tool",
+    content: [{ ...repeated[1].content[0], toolName: call.name }],
+  };
+  const after = focusDiscovery({
+    tools,
+    prompt: [...prompt, { role: "assistant", content: [] }, read],
+  });
+  assert.equal(after.tools.length, 2);
+  assert.deepEqual(after.prompt.at(-1), read);
+  const fresh = focusDiscovery({
+    tools,
+    prompt: [...first, { role: "user", content: [] }, ...repeated],
+  });
+  assert.deepEqual(fresh.prompt.at(-1).content[0].output.value.results, [
+    fetchPage,
+  ]);
+  assert.equal(fresh.tools.length, 2);
 });

@@ -1,5 +1,5 @@
 import { Nav } from "@/components/nav";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { MarketingFooter } from "@/components/marketing-footer";
 
 // The signed-in dashboard renders its own sidebar chrome, and auth screens
 // use a chrome-free layout, so the marketing header, container, and footer
@@ -17,17 +17,11 @@ export default function MarketingLayout({ children }: LayoutProps<"/">) {
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto w-full max-w-6xl px-6 py-12 sm:py-16"
+        className="mx-auto w-full max-w-6xl px-6 py-12 sm:py-16 has-[>.landing]:max-w-none has-[>.landing]:p-0"
       >
         {children}
       </main>
-      <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t px-6 py-6 text-xs text-muted-foreground">
-        <span>{"__AI_STARTUP_PROJECT_TITLE__"}</span>
-        <div className="flex items-center gap-3">
-          <span>Next.js · Vercel</span>
-          <ThemeToggle />
-        </div>
-      </footer>
+      <MarketingFooter name={"__AI_STARTUP_PROJECT_TITLE__"} />
     </>
   );
 }

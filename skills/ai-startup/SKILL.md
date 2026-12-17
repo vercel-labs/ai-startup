@@ -1,188 +1,223 @@
 ---
 name: ai-startup
 description: >-
-  Generates and sets up an AI-native startup app with the ai-startup CLI
-  (npx ai-startup): Next.js marketing site, Better Auth
-  email/password auth, Neon Postgres + Drizzle, a dashboard, an eve assistant
-  with a sandbox, optional Stripe subscriptions, and Vercel Connect
-  integrations (Vercel, Notion, GitHub, Google, Stripe),
-  then links, provisions, and deploys it on Vercel. Use when the user asks to
-  create, scaffold, or start an AI startup, SaaS starter, or AI app with auth,
-  a dashboard, and an agent, mentions ai-startup, or wants to finish setup of
-  an app that has an .ai-startup.json file.
+  Use the ai-startup CLI to preview, scaffold, extend, or deploy a Next.js app
+  with an Eve assistant and Vercel Connect integrations. Use when asked to
+  create an invite-only internal AI workspace with shared team skills, build
+  an AI startup or subscription SaaS app, or add pages, features, connections,
+  or Eve extensions to an existing .ai-startup.json project.
 ---
 
 # ai-startup
 
-The CLI writes a complete app offline, then a setup walkthrough links it to
-Vercel, provisions Postgres, creates connectors, and deploys. You can run
-generation end to end. Setup has steps only a person can do (signing in,
-accepting provider terms in a browser, supplying OAuth client secrets), so you
-split the work with the user instead of pushing through those prompts.
+You operate the terminal for the entire session. **Never ask the user to run
+a command**, paste terminal output, or switch to a terminal, even for login,
+provider installation, recovery, or the first owner invitation. Open the
+relevant browser page yourself. The user signs in, chooses plans, accepts
+terms, authorizes accounts and enters secrets privately. If you cannot open
+their browser, offer a safe public provider link. Never share private links.
+Keep only one question or browser action pending at a time.
 
-Always invoke the CLI as `npx -y ai-startup@latest`
-(shown below as `ai-startup`). Every run must be non-interactive: pass
-explicit flags; a prompt without a terminal fails.
+If the user specifies a local CLI or a particular version, use it for every
+command, including discovery and troubleshooting. Otherwise, when this
+skill is linked directly from a trusted ai-startup source checkout with
+a built CLI, use `node <checkout>/packages/cli/bin/ai-startup.mjs`. Resolve
+the skill symlink first. For a standalone skill use `npx -y ai-startup@latest`.
+Resolve local paths before changing directories. Pass explicit flags to
+avoid prompts.
+Check `ai-startup --version` and announce once that you are using the
+ai-startup skill, the CLI version and whether the CLI is local or pinned.
+Check feature support with `create --help` and `setup --help`. If using an older
+CLI without `--summary`, preview with full JSON. If it lacks `--agent` or
+`owner`, use a compatible build with the user's agreement. Never substitute
+unattended `setup --yes` for agent mode.
 
-Copy this checklist and keep it updated:
+For a preview-only request, summarize the JSON plan and stop. For a local scaffold, stop
+after generation. Only start Vercel setup when requested.
 
-```
-- [ ] 1. Choose features and integrations
-- [ ] 2. Preview the plan
-- [ ] 3. Generate
-- [ ] 4. Check prerequisites
-- [ ] 5. Setup: the user's part
-- [ ] 6. Setup: your part
-- [ ] 7. Verify
-- [ ] 8. Report
-```
+## Extend an existing app
 
-If the directory already has `.ai-startup.json`, the app exists: skip to step 4.
+If `.ai-startup.json` exists and the user wants additions, work from that
+directory. Read the installed selections and use `ai-startup add`. For
+setup alone, skip to step 4 below. Internal workspaces only accept dashboard
+pages and exclude blog and billing. Channels such as `channel/slack` need
+separate authorization.
 
-## 1. Choose features and integrations
+1. Use `ai-startup list --json` for built-in IDs. Use
+   `ai-startup list --registry --json` for live Eve IDs and setup needs.
+   Prefer built-in integrations for per-user dashboard grants. Check the
+   scope of agent-wide Eve tools and credentials before installing.
+2. Preview only the additions with `ai-startup add --json` and explicit
+   selections, for example `--pages dashboard/reports`,
+   `--integrations github`, or `--eve connection/linear`. Review files,
+   commands and setup needs. Billing gates the dashboard behind plan selection.
+3. Apply the requested additions with the same flags and `--yes` in place of
+   `--json`. Keep edits outside the generated markers. Customize new page
+   content in the generated routes and run the project's typecheck and tests.
+4. Handle remaining configuration yourself. Eve installs
+   skip service setup under `--yes`. Check `pendingEve` in `.ai-startup.json`.
+   If Slack is pending, respect any request to defer it. When the user wants
+   to connect Slack, follow [Slack recovery](references/troubleshooting.md#slack-setup)
+   yourself. For dashboard integrations and billing,
+   continue with the setup steps below as needed.
 
-Read [references/catalog.md](references/catalog.md) for the valid ids and
-defaults, or run `ai-startup list --json` for the live catalog. Ask only what
-the request leaves open, in one batch:
+## Create an app
 
-- Directory and project name (lowercase letters, digits, dashes).
-- Stripe subscriptions (`billing`)? Off by default. Turns the dashboard into
-  a paywall with Free/Pro/Team plans.
-- Which integrations the assistant should support. Default to none if the
-  user has no preference. `google` needs an OAuth client the user registers
-  themselves; say so before selecting it.
-- Package manager. Default to `pnpm` if installed.
+### 1. Choose the mode and integrations
 
-`--features` replaces the defaults rather than adding to them, so pass the
-complete list: the defaults plus anything added, minus anything removed.
-Leaving out `deploy` drops the deploy steps from setup.
+- For an invite-only team workspace, use `--mode internal`. This includes
+  shared Eve skills and omits public marketing pages, blog, and Stripe.
+- For a paid product, use `--mode subscription`. This includes Stripe billing.
+- For a public app without billing, omit `--mode` and pass `--yes` even for
+  the preview to skip the interactive mode picker.
 
-## 2. Preview the plan
+Propose an absolute, non-conflicting destination in the initial plan.
+Honor a requested location, including the Desktop. Otherwise prefer a new
+subdirectory of the user's workspace. Avoid nesting in an unrelated Git
+repository. Label this as a suggestion and check it before generation.
+
+Infer the mode from the request. Ask only about unresolved choices. Use the
+directory name as the project name by default, `pnpm` if available, and
+`--integrations none` unless the user selects services. Google requires a
+user-registered OAuth client.
+
+Use [references/catalog.md](references/catalog.md) or `ai-startup list --json`
+to check IDs. Omit `--features` for mode defaults. If customizing, list all
+desired optional features. Never pass `internal` as a feature. Removing
+`deploy` skips deployment during setup.
+
+### 2. Preview the plan
+
+Adapt this example to the user's choices.
 
 ```bash
-ai-startup <dir> --name <name> --features <ids> --integrations <ids|none> \
-  --package-manager <pm> --json > /tmp/ai-startup-plan.json
+ai-startup create acme --mode internal --integrations github,notion \
+  --package-manager pnpm --yes --json --summary
 ```
 
-`--json` implies a dry run: nothing is written. The plan lists every file, so
-read only `features`, `addedByDependency`, `connections`, and the length of
-`files`, and summarize those for the user. Get a yes before writing. Exit code
-1 with empty output means `<dir>` exists and is not empty.
+On `create`, `--json` previews the app without writing it, even with `--yes`.
+Summarize `mode`, `features`, `addedByDependency`, `connections`, `fileCount`,
+`sharedSkills`, and `setup`. Tell the user what you will handle. Explain
+`requiresUserAction` up front, including browser decisions and private owner
+sign-up. If deployment is planned, say that the first release may go to
+Production. A request to preview first is not authorization to generate or deploy.
 
-## 3. Generate
+### 3. Generate
+
+Once the user has requested generation, keep the preview selections, remove
+`--json --summary`, and add `--no-setup`. For a files-only test with built-in
+integrations, use `--no-install --no-git` in place of `--git`.
 
 ```bash
-ai-startup <dir> --yes --name <name> --features <ids> \
-  --integrations <ids|none> --package-manager <pm> --git --no-setup
+ai-startup create acme --mode internal --integrations github,notion \
+  --package-manager pnpm --yes --git --no-setup
 ```
 
 This writes the files, generates `BETTER_AUTH_SECRET` into a git-ignored
 `.env.local`, installs dependencies, and runs `git init` (skipped inside an
-existing repository). `--no-setup` is deliberate: setup comes next, split
-between you and the user. If install fails, the source is still fine; run the
-package manager's install in `<dir>` and read the error.
+existing repository). If install fails, the source is still available.
+Run the package manager's install in `<dir>` and read the error.
+When creating with `--eve channel/slack`, report pending Slack setup separately.
+Follow [Slack recovery](references/troubleshooting.md#slack-setup) only if
+the user wants to connect the workspace now.
 
-## 4. Check prerequisites
+### 4. Prepare Vercel when setup was requested
 
-Run these yourself:
+Run `vercel --version` and `vercel whoami`. If missing, install the CLI
+yourself using a project-external local prefix or ask before a global install.
+Do the same for Stripe CLI with billing. Check capabilities before upgrading.
+If signed out, start `vercel login` yourself and leave it running while the
+user approves the browser sign-in. Verify `vercel whoami` afterward.
 
-- `vercel --version`. If missing, ask before installing globally
-  (`npm i -g vercel`).
-- `vercel whoami`. If not signed in, the user must run `vercel login`
-  themselves. You cannot sign in for them.
-- With `billing`: `stripe --version`. If missing, ask before installing
-  (see https://docs.stripe.com/stripe-cli).
-- `ai-startup setup <dir> --dry-run --json`: the ordered list of steps
-  for this app. [references/setup-steps.md](references/setup-steps.md) says
-  who can do each one and how to check it.
-
-Ask which Vercel team (scope) the project belongs to. Never guess it.
-
-## 5. Setup: the user's part
-
-Offer the user two ways to do this:
-
-**A. The user runs the whole walkthrough (simplest).** Ask them to run
-`npx ai-startup setup <dir>` in their own terminal. It
-shows every command before running it, and every step can be skipped. Wait
-until they are done, then go to step 7.
-
-**B. You drive, and the user only does the browser steps.** First link the
-project yourself (this needs no browser):
+Use `vercel teams ls --json`, paging if needed. Match against slug and
+display name. Confirm a fuzzy or ambiguous match with the user before
+linking. Use the returned slug. For an existing link verify the intended
+team and project without relinking. Otherwise run from the new app:
 
 ```bash
-cd <dir> && vercel link --yes --project <name> --scope <team>
+vercel link --yes --project <name> --scope <slug>
 ```
 
-Then ask the user to run, in their own terminal from `<dir>`, only the steps
-that need a person:
+### 5. Run setup and handle one decision at a time
 
-- `vercel install neon --name <name> --scope <team>`: accept the terms, pick
-  a plan, and enable the **Development** environment on the connection.
-- With `billing`: `vercel install stripe --name <name> --no-env-pull --scope <team>`.
-- With `google`: register the OAuth client and save its
-  `clientId`/`clientSecret` as a JSON file outside the repo. This connector is
-  created in the walkthrough, so path A suits it better.
+From the project run `ai-startup setup --agent --dry-run` to preview, then
+`ai-startup setup --agent` to execute. Both return JSON on stdout. Read
+`status`, `step`, `action` and `outcomes` even on exit code 0. See
+[setup steps](references/setup-steps.md) for details.
 
-Confirm the user's steps landed before continuing. `vercel env ls development`
-lists `DATABASE_URL` (and `STRIPE_SECRET_KEY` with billing). It shows names
-only, never values.
+- `needs_agent` means you resolve the prerequisite and resume.
+- `waiting_for_user` means handle only the current decision. For Neon or
+  Stripe, identify the team and project. Explain that the user chooses the
+  plan and accepts terms. Guide them to connect the resource to this project
+  with **Development** enabled.
+  For an existing resource, fix its connection without buying another.
+  Start `ai-startup setup --agent --open --wait` on the user's desktop.
+  If you open `action.url` with your browser tools, omit `--open`.
+  If launch fails, offer the public provider link and resume with `--wait`. This
+  checks the linked project for up to five minutes and continues when ready.
+  On timeout recheck the connection and resume. Do not require a "done"
+  message. Never treat a "yes" as evidence of provider completion.
+- For Google, open the supplied developer console and give the redirect URL.
+  Have the user save their OAuth client JSON outside the project. Pass only
+  its path via `--oauth-file <path>`. Never inspect or paste credentials.
+- For `deploy`, get explicit agreement covering a possible Production release
+  unless already granted. Resume with `--allow-deploy` only for an approved
+  deployment. Use `--allow-live-stripe` only after separate explicit approval
+  of real Stripe product and webhook changes. Never import a live account.
+  Carry applicable approvals across resumes, even after a browser pause.
+- `failed`, `blocked` or `paused` means inspect outcomes and run
+  `ai-startup doctor --json` yourself. Resolve the cause and resume with
+  `--agent`. A saved deployment is verified on resume. Check uncertain remote
+  writes with the provider before retrying. Review warnings and skipped
+  checks even when `status` is `complete`.
 
-## 6. Setup: your part (path B)
+### 6. Verify and onboard
 
-Tell the user what will happen, then run:
+1. Run `<pm> run typecheck` and `<pm> test`. When present, run
+   `<pm> run test:integrations` (mocked connector checks). With a verified,
+   disposable Development database, run `<pm> run db:check`, `<pm> run build`
+   and `<pm> run test:auth`. The smoke test creates and removes a temporary
+   member, verifies invitation gating and checks skill previews. It needs no
+   real owner invitation. Never run it on a production database.
+2. Choose a free local port. Set `APP_URL` and `BETTER_AUTH_URL` to the
+   same origin for the dev process only. For example, on a free port 3100
+   run `APP_URL=http://localhost:3100 BETTER_AUTH_URL=http://localhost:3100 pnpm run dev --port 3100`.
+   Check the actual server URL. Verify `/api/health` and
+   `/api/health/database`, and signed-out `/dashboard` redirects. Internal
+   workspaces require invitations. Public apps have a landing page and
+   registration, with `/plans` before the dashboard for billing.
+3. Check deployed health separately. If redirected to provider login,
+   report protected and unverified. Never disable protection. A successful
+   deployment alone does not prove the hosted schema or sign-in works.
+4. For a new internal workspace, confirm the owner email and the installation
+   that uses the configured database. Development and Production may use
+   separate branches. Never send a Development invite to a different database.
+   On the owner's desktop run
+   `ai-startup owner --email <email> --origin <verified-origin> --json`.
+   This opens private sign-up in their browser. Do not inspect the browser
+   during sign-up, copy the invitation, or run the raw `workspace:owner`
+   script. Keep a local server running while needed. Report activation as
+   unverified until confirmed. If a desktop browser is unavailable, keep
+   this step pending without exposing the invite or delegating a command.
+5. Once signed in, a skill should open an editable chat without sending.
+   Individual account grants are separate from connector attachment.
+   Ask before sending a potentially billable model message. Stop temporary
+   servers when no longer needed.
 
-```bash
-ai-startup setup <dir> --yes --json > /tmp/ai-startup-setup.json
-```
+If something fails, check [troubleshooting](references/troubleshooting.md).
 
-Narration goes to stderr; stdout is a JSON report of
-`{ ok, outcomes: [{ id, title, status, detail? }] }`. Steps that are already
-done report `already`, so re-running it is safe, with one exception: **every
-run with `deploy` creates a new deployment, and a new project's first
-deployment becomes Production.** Get the user's agreement before the first
-run, and say this plainly. Connector creation can open a browser consent
-screen for the user to approve.
+### 7. Report
 
-For each outcome that is `skipped` or `failed`, look up the step in
-[references/setup-steps.md](references/setup-steps.md), resolve it (usually by
-asking the user to do something), and re-run. `SETUP.md` in the app lists the
-exact commands for anything skipped.
+Summarize the path, configured services, verified checks, warnings and any
+pending browser action. Include the deployment URL and actual `target` if
+known. Distinguish deployment readiness, app health, and owner activation.
+Give the user the next browser action only. Do not send terminal instructions.
 
-## 7. Verify
-
-From `<dir>`:
-
-1. `<pm> run typecheck`, then `<pm> test`.
-2. Start `<pm> run dev` in the background and wait for `localhost:3000`.
-3. Check these routes:
-   - `GET /api/health` returns `{"status":"ok"}`. If it fails, the environment schema rejected `.env.local`.
-   - `GET /api/health/database` succeeds once the database is real and the schema is pushed.
-   - `/` renders the landing page.
-   - `/dashboard` redirects to sign-in when signed out.
-4. With a browser tool, sign up at `/sign-up` with a throwaway email and
-   confirm the dashboard loads. With `billing`, `/plans` comes first.
-5. The assistant at `/dashboard/agent` needs `AI_GATEWAY_API_KEY` in
-   `.env.local` or a linked project's OIDC token (pulled by `vercel env pull`).
-   The generated models are on AI Gateway's free tier, so a test message costs
-   nothing on a team without credits. If the user changed `model` or the team
-   has bought credits, model calls are billed; ask before sending one.
-6. Stop the dev server.
-
-If something fails, check [references/troubleshooting.md](references/troubleshooting.md).
-
-## 8. Report
-
-Tell the user:
-
-- what was generated and where
-- each setup step's status
-- what is still theirs to do, quoting `SETUP.md`
-- the preview URL, if one was deployed
-
-Then point them to where to customize:
+Point them to the customization files present in their app.
 
 - `agent/instructions.md`: the assistant's behavior.
+- `agent/skills/<name>/SKILL.md` holds a shared Eve skill. Edit it in Git
+  and redeploy to update it for the team.
 - `agent/agent.ts`: model and limits. The $10 per-session cost cap pauses a session; it is not a guaranteed spending limit.
 - `lib/integrations.ts`: the integration catalog.
 - `app/(marketing)`: the landing page.
@@ -192,12 +227,13 @@ Then point them to where to customize:
 ## Rules
 
 - Never print, `cat`, echo, or commit `.env.local` or any secret. Check for a
-  key with `grep -c '^KEY=' .env.local`, never by reading the value.
+  key by name only. Prefer `doctor --json` and `db:check` over shell parsing.
 - Never put a secret in a command's arguments. The CLI pipes secrets on
   purpose.
 - Never accept provider terms, choose a paid plan, or import a live Stripe
   account on the user's behalf.
-- Use a development database only. `db:push` changes the schema directly; never point it at production.
+- Use a disposable Development database for schema pushes and tests. Never
+  point `db:push` or the smoke tests at Production.
 - Do not "simplify" the generated app by removing protections:
   - auth checks
   - ownership checks

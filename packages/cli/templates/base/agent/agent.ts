@@ -1,4 +1,5 @@
 import { defineAgent } from "eve";
+import { assistantModel } from "@/lib/agent/model";
 
 // Both are on AI Gateway's free tier, so a new team's assistant answers
 // before anyone buys credits. Each supports tool calling. A team with credits
@@ -17,7 +18,7 @@ const selection = {
 export default defineAgent({
   // Wrappers are composed by the generator. Edit freely; keep the sentinels if
   // you want `ai-startup` to be able to add another one later.
-  ...(
+  ...assistantModel(
     // ai-startup:begin agent-model
     selection
     // ai-startup:end agent-model

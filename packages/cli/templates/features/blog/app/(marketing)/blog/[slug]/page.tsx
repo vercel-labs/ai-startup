@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeftIcon } from "lucide-react";
 import { PostMeta } from "@/components/post-meta";
-import { Separator } from "@/components/ui/separator";
 import { markdownToHtml } from "@/lib/blog/markdown";
 import { getAllPosts, getPostBySlug } from "@/lib/blog/posts";
 
@@ -43,31 +42,26 @@ export default async function PostPage(props: PageProps<"/blog/[slug]">) {
   const content = await markdownToHtml(post.content);
 
   return (
-    <div className="mx-auto max-w-2xl">
-      <Link
-        href="/blog"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <ArrowLeftIcon className="size-4" aria-hidden="true" />
-        All posts
-      </Link>
-      <article className="mt-8">
-        <header className="space-y-6">
-          <h1 className="text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl">
-            {post.title}
-          </h1>
-          <p className="text-lg leading-8 text-muted-foreground">
-            {post.excerpt}
-          </p>
-          <PostMeta author={post.author} date={post.date} />
-        </header>
-        <Separator className="my-10" />
-        {/* remark-html sanitizes its output, so a post cannot inject markup. */}
-        <div
-          className="blog-prose"
-          dangerouslySetInnerHTML={{ __html: content }}
-        />
-      </article>
-    </div>
+    <article className="mx-auto max-w-2xl">
+      <header className="space-y-6">
+        <Link
+          href="/blog"
+          className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeftIcon className="size-4" aria-hidden="true" /> All posts
+        </Link>
+        <h1 className="text-4xl font-medium tracking-tight text-balance sm:text-5xl">
+          {post.title}
+        </h1>
+        <p className="max-w-2xl text-lg leading-8 text-muted-foreground">
+          {post.excerpt}
+        </p>
+        <PostMeta author={post.author} date={post.date} className="text-left" />
+      </header>
+      <div
+        className="blog-prose mt-10"
+        dangerouslySetInnerHTML={{ __html: content }}
+      />
+    </article>
   );
 }

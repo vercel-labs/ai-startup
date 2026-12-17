@@ -1,0 +1,517 @@
+body:has(.dialog[open]) {
+  overflow: hidden;
+}
+
+.docs {
+  --hint: color-mix(in srgb, var(--foreground) 65%, transparent);
+  --line: color-mix(in srgb, var(--foreground) 15%, transparent);
+  --shade: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --active: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --program: #8245b6;
+  --argument: #187740;
+  --flag: #0866bf;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+html[class~="dark"] .docs {
+  --program: #c472fb;
+  --argument: #00ca50;
+  --flag: #47a8ff;
+  --code-comment: #a0a0a0;
+}
+.docs :is(button, summary) {
+  cursor: pointer;
+}
+.docs details {
+  position: relative;
+}
+.docs summary {
+  list-style: none;
+}
+.docs summary::-webkit-details-marker {
+  display: none;
+}
+
+.back:hover,
+.navigation a:hover {
+  color: var(--foreground);
+}
+.mobileMenu,
+.mobileActions,
+.copy summary svg:last-child {
+  display: none;
+}
+.copy > button,
+.copy summary {
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  background: var(--background);
+}
+.copy :is(summary, button):hover,
+.dropdown a:hover,
+.navigation a:hover {
+  background: var(--shade);
+}
+
+.dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 5;
+  padding: 6px;
+  width: max-content;
+  min-width: 180px;
+  background: var(--popover);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 20%);
+}
+.dropdown > :is(a, button) {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.layout {
+  max-width: 1448px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 288px;
+  align-items: start;
+}
+.sidebar,
+.right {
+  position: sticky;
+  top: 64px;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.sidebar {
+  width: 288px;
+  padding: 12px;
+}
+.navigation p {
+  margin: 26px 10px 8px;
+  font-weight: 500;
+}
+.navigation a {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  margin-bottom: 1px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--hint);
+}
+.navigation a[aria-current] {
+  background: var(--active);
+  color: var(--foreground);
+}
+.right {
+  padding: 56px 16px 24px 46px;
+}
+.toc p {
+  margin-bottom: 14px;
+  font-weight: 500;
+}
+.toc a {
+  display: block;
+  position: relative;
+  padding: 5px 0 5px 16px;
+  color: var(--hint);
+  line-height: 22px;
+  box-shadow: inset 1px 0 var(--line);
+}
+.toc a:hover,
+.toc a[aria-current] {
+  color: var(--foreground);
+}
+.toc a[aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 0;
+  width: 1px;
+  background: var(--foreground);
+}
+.back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding-top: 20px;
+  color: var(--hint);
+  border-top: 1px solid var(--line);
+}
+
+.article {
+  width: 100%;
+  max-width: 780px;
+  min-width: 0;
+  padding: 72px 32px 92px;
+  margin-inline: auto;
+}
+.title {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  justify-content: space-between;
+}
+.title h1 {
+  font-weight: 450;
+  font-size: 40px;
+  line-height: 48px;
+  letter-spacing: -0.05em;
+}
+.copy {
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 13px;
+}
+.copy > button,
+.copy summary {
+  display: flex;
+  gap: 6px;
+  font-weight: 500;
+}
+.copy > button {
+  padding-inline: 12px;
+  border-radius: 6px 0 0 6px;
+}
+.copy summary {
+  width: 34px;
+  margin-left: -1px;
+  border-radius: 0 6px 6px 0;
+}
+.copy .dropdown {
+  right: 0;
+}
+
+.pager {
+  display: flex;
+  gap: 12px;
+  margin-top: 52px;
+}
+.pager a {
+  width: 50%;
+  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  font-weight: 500;
+  color: var(--foreground);
+}
+.pager a:hover {
+  background: var(--shade);
+}
+.pager a[rel="next"] {
+  margin-left: auto;
+  text-align: right;
+}
+.pager small {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--hint);
+}
+.pager a[rel="next"] small {
+  justify-content: flex-end;
+}
+
+.prose {
+  color: color-mix(in srgb, var(--foreground) 90%, transparent);
+  margin-top: 48px;
+  font-size: 16px;
+  line-height: 28px;
+  overflow-wrap: anywhere;
+}
+.prose > * + * {
+  margin-top: 20px;
+}
+.prose > h2 {
+  color: var(--foreground);
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.04em;
+  font-weight: 450;
+  margin: 48px 0 24px;
+  scroll-margin-top: 92px;
+}
+.prose h2 a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.prose h2 svg {
+  opacity: 0;
+  color: var(--hint);
+}
+.prose h2 a:is(:hover, :focus-visible) svg {
+  opacity: 1;
+}
+.prose :is(p, td, blockquote) a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--hint);
+  text-underline-offset: 3px;
+}
+.prose :is(p, td, blockquote) a:hover {
+  text-decoration-color: currentColor;
+}
+.prose :not(pre) > code {
+  border: 1px solid var(--line);
+  background: var(--shade);
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 3px;
+  border-radius: 5px;
+  box-decoration-break: clone;
+}
+.prose strong {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.prose blockquote {
+  padding-left: 20px;
+  border-left: 2px solid var(--line);
+}
+.prose fieldset {
+  border-radius: 8px;
+}
+
+.command {
+  position: relative;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--background);
+}
+.command pre {
+  overflow-x: auto;
+  padding: 16px 20px;
+  scrollbar-width: thin;
+}
+.command pre code {
+  display: block;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  width: max-content;
+  padding-right: 36px;
+}
+.prose fieldset pre code {
+  width: auto;
+  white-space: pre-wrap;
+}
+.prose fieldset pre span[class] {
+  white-space: nowrap;
+}
+.command button {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+@media (hover: hover) {
+  .command:not(:hover, :focus-within) button {
+    opacity: 0;
+  }
+}
+.comment {
+  color: var(--code-comment, var(--hint));
+}
+.program {
+  color: var(--program);
+}
+.argument {
+  color: var(--argument);
+}
+.flag {
+  color: var(--flag);
+}
+
+.prose .table {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-block: 28px;
+  overflow-x: auto;
+}
+.table table {
+  border-spacing: 0;
+  border-collapse: separate;
+  width: 100%;
+  font-size: 14px;
+  line-height: 24px;
+  text-align: left;
+}
+.table :is(th, td) {
+  padding: 10px;
+  vertical-align: top;
+}
+.table th {
+  background: var(--shade);
+  font-weight: 600;
+  color: var(--foreground);
+}
+.table td {
+  border-top: 1px solid var(--line);
+}
+.table :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--line);
+}
+.table td:first-child {
+  width: 40%;
+}
+.prose td a:has(code) {
+  text-decoration: none;
+}
+.prose td a:hover code {
+  border-color: var(--hint);
+}
+
+.forAgents {
+  position: sticky;
+  z-index: 10;
+  bottom: 24px;
+  display: flex;
+  width: fit-content;
+  margin: -37px 24px 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-weight: 500;
+  font-size: 14px;
+  background: var(--foreground);
+  color: var(--background);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px #0002;
+}
+.dialog {
+  position: fixed;
+  width: min(560px, 92vw);
+  margin: 12dvh auto auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: 0 16px 60px #0004;
+}
+.dialog::backdrop {
+  background: #0008;
+}
+.mobilePanel > div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.mobilePanel {
+  padding: 12px;
+  max-height: 72dvh;
+  overflow-y: auto;
+}
+.mobilePanel > div {
+  padding: 6px 10px 14px;
+  justify-content: space-between;
+}
+.mobilePanel nav a {
+  padding: 10px;
+  height: auto;
+}
+
+@media (max-width: 1199px) {
+  .layout {
+    display: block;
+  }
+  .right,
+  .sidebar,
+  .forAgents {
+    display: none;
+  }
+  .article {
+    max-width: 900px;
+    padding: 24px 24px 92px;
+  }
+  .mobileMenu {
+    display: flex;
+    padding: 0 24px 12px;
+    margin: 0 -24px 52px;
+    border-bottom: 1px solid var(--line);
+  }
+  .mobileMenu button {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    height: 33px;
+    font-size: 16px;
+  }
+}
+@media (max-width: 1023px) {
+  .copy > button,
+  .copy summary svg:first-child {
+    display: none;
+  }
+  .copy {
+    margin-top: -12px;
+  }
+  .copy summary {
+    width: 46px;
+    height: 46px;
+    border-radius: 6px;
+  }
+  .copy summary svg:last-child {
+    display: block;
+  }
+  .mobileActions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--hint);
+    font-size: 12px;
+    line-height: 16px;
+    margin-top: 48px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .mobileActions :is(button, a) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mobileActions a {
+    padding-left: 12px;
+    border-left: 1px solid var(--line);
+  }
+  .prose {
+    margin-top: 32px;
+  }
+}
+@media (max-width: 640px) {
+  .table :is(th, td) {
+    padding: 8px;
+  }
+  .table td:first-child {
+    min-width: 110px;
+  }
+  .pager a {
+    padding: 12px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 370px) {
+  .title h1 {
+    font-size: 32px;
+    line-height: 38px;
+  }
+  .mobileActions {
+    gap: 8px;
+  }
+}

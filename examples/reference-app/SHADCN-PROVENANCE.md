@@ -53,23 +53,11 @@ versioned by the CLI package version):
 
 ## Dashboard block
 
-`app/dashboard/page.tsx` and the `components/{app-sidebar,chart-area-interactive,
-data-table,nav-*,section-cards,site-header}.tsx` files come from the registry's
-`dashboard-01` block, added with `pnpm exec shadcn add dashboard-01 --overwrite`.
-That command also re-pulled 23 `components/ui/*` files and `hooks/use-mobile.ts`
-from radix-nova, so the local adaptations were reapplied afterwards: component
-`cn` imports route through `@/lib/utils` again, `hooks/use-mobile.ts` keeps the
-`useSyncExternalStore` version, and the sources were reformatted with Biome. Two
-changes to the block itself were required by the workspace lint rules: the chart's
-mobile time-range switch moved out of an effect into a render-time state
-adjustment, and `site-header.tsx` dropped an unused `Button` import.
-
-The block was then adapted to this app: its sidebar shell moved from the page into
-`app/dashboard/layout.tsx` so every dashboard route shares it, `site-header.tsx`
-takes an optional title, `nav-user.tsx` renders the Better Auth session passed down
-from the layout and signs out through `authClient`, and the sidebar wordmark links
-to `/dashboard`. The block's sample metrics, table data, and remaining navigation
-targets are untouched placeholders.
+The sidebar and navigation in `components/{app-sidebar,nav-*,site-header}.tsx`
+come from the registry's `dashboard-01` block. The shared shell lives in
+`app/dashboard/layout.tsx`. The header accepts a page title, the sidebar
+wordmark links to `/dashboard/agent`, and the account menu uses Better Auth
+for session details and sign-out.
 
 The upstream `combobox` uses `@base-ui/react` even in radix-nova;
 `message-scroller` and `questionnaire` use `@shadcn/react` subpath imports.

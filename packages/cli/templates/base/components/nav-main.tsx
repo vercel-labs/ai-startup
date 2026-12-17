@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { MessageCirclePlusIcon } from "lucide-react";
 
@@ -20,9 +21,12 @@ export function NavMain({
     icon?: React.ReactNode;
   }[];
 }) {
+  const { setOpenMobile } = useSidebar();
   const pathname = usePathname();
+  const chat = useSearchParams().get("chat");
   const isActive = (url: string) =>
-    pathname === url || pathname.startsWith(`${url}/`);
+    !(url === "/dashboard/agent" && chat) &&
+    (pathname === url || pathname.startsWith(`${url}/`));
   return (
     <SidebarGroup>
       <SidebarGroupContent className="flex flex-col gap-2">
@@ -33,10 +37,11 @@ export function NavMain({
               tooltip="Start chat"
               className="min-w-8 bg-primary text-primary-foreground duration-200 ease-linear hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground"
             >
-              <Link href="/dashboard/agent">
+              {/* A new chat must also reset the mounted draft after Eve updates its URL in place. */}
+              <a href="/dashboard/agent">
                 <MessageCirclePlusIcon />
                 <span>Start chat</span>
-              </Link>
+              </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -48,7 +53,7 @@ export function NavMain({
                 tooltip={item.title}
                 isActive={isActive(item.url)}
               >
-                <Link href={item.url}>
+                <Link href={item.url} onClick={() => setOpenMobile(false)}>
                   {item.icon}
                   <span>{item.title}</span>
                 </Link>

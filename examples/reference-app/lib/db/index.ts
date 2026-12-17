@@ -1,7 +1,7 @@
 import "server-only";
-import { neon } from "@neondatabase/serverless";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
 import { getEnv } from "@/lib/env";
+import { neonClient } from "./neon";
 import * as schema from "./schema";
 
 // HTTP queries need no long-lived pool or connection cleanup on Vercel.
@@ -14,7 +14,7 @@ let db: Db | undefined;
 export function getDb(): Db {
   if (!db) {
     const { DATABASE_URL } = getEnv();
-    db = drizzle({ client: neon(DATABASE_URL), schema });
+    db = drizzle({ client: neonClient(DATABASE_URL), schema });
   }
   return db;
 }

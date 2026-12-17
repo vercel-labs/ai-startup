@@ -11,8 +11,10 @@ import type {
   SetupStep,
 } from "@ai-startup/feature-kit";
 import { ResolveError } from "@ai-startup/feature-kit";
+import { paidTiers } from "../catalog/billing.ts";
 import type { TemplateInventory } from "./catalog.ts";
 import { type AnchorContribution, renderAnchor } from "./inject.ts";
+import { pageTemplate } from "./pages.ts";
 import { assertSafeRelative, collisionKey } from "./paths.ts";
 import type { ResolvedSet } from "./resolve.ts";
 
@@ -89,8 +91,93 @@ export interface PlannedSetupStep extends SetupStep {
   feature: string;
 }
 
+// Installation order is independent of template dependency order. Expand
+// repeated actions here so documentation and the walkthrough use the same IDs.
+const stepOrder = [
+  "preflight",
+  "vercel-link",
+  "neon",
+  "stripe-install",
+  "env-pull",
+  "db-push",
+  "gateway-models",
+  "stripe-catalog",
+  "stripe-webhook",
+  "connect",
+  "env-upload",
+  "deploy",
+];
+
+export function setupPlan(
+  features: Feature[],
+  ids: string[],
+  catalog: Record<string, Connection>,
+): PlannedSetupStep[] {
+  const steps = features.flatMap((feature) =>
+    (feature.setup ?? []).map((step) => ({ ...step, feature: feature.id })),
+  );
+  const position = (id: string) => {
+    const i = stepOrder.indexOf(id);
+    return i < 0 ? stepOrder.length : i;
+  };
+  return steps
+    .sort((a, b) => position(a.id) - position(b.id))
+    .flatMap((step) => {
+      switch (step.id) {
+        case "connect":
+          return [...ids].sort().flatMap((id) => {
+            const service = catalog[id];
+            const name = service?.name ?? id;
+            return [
+              {
+                ...step,
+                id: `connect:${id}`,
+                title: `Create ${name} connector`,
+                interactive: service?.byoOAuth === true,
+              },
+              {
+                ...step,
+                id: `attach:${id}`,
+                title: `Attach ${name} connector`,
+                detail: "Verify that this project can use the connector.",
+              },
+            ];
+          });
+        case "stripe-catalog":
+          return paidTiers.map((tier) => ({
+            ...step,
+            id: `${step.id}:${tier.id}`,
+            title: `${tier.name} price`,
+          }));
+        case "stripe-webhook":
+          return [
+            {
+              ...step,
+              id: `${step.id}:local`,
+              title: "Local webhook secret",
+              detail: "Store the local listener secret in .env.local.",
+            },
+            ...(features.some((f) => f.id === "deploy")
+              ? [
+                  {
+                    ...step,
+                    id: `${step.id}:hosted`,
+                    title: "Hosted webhook endpoint",
+                    detail:
+                      "Register the production endpoint and store its secret on Vercel.",
+                  },
+                ]
+              : []),
+          ];
+        default:
+          return [step];
+      }
+    });
+}
+
 export interface Plan {
   version: 1;
+  mode?: "internal" | "subscription";
   projectName: string;
   projectTitle: string;
   connectName: string;
@@ -135,11 +222,13 @@ export const ANCHOR_FILES: Record<Anchor, string> = {
   "landing-sections": "app/(marketing)/page.tsx",
   "dashboard-gate": "app/dashboard/layout.tsx",
   "agent-admission": "agent/channels/eve.ts",
+  "schedule-admission": "agent/schedules/tasks.ts",
   "agent-model": "agent/agent.ts",
   "db-tables": "drizzle.config.ts",
 };
 
 export interface PlanOptions {
+  pages?: string[];
   projectName: string;
   projectTitle: string;
   connectName: string;
@@ -176,7 +265,19 @@ export function plan(resolved: ResolvedSet, options: PlanOptions): Plan {
     owners.set(key, owner);
   };
 
+  // The workspace supplies its own entry point, auth and sidebar.
+  const workspace = resolved.order.includes("internal")
+    ? new Set(options.featureTemplates.get("internal")?.files)
+    : undefined;
   for (const from of options.base.files) {
+    if (
+      workspace &&
+      (workspace.has(from) ||
+        from.startsWith("app/(marketing)/") ||
+        from === "components/nav.tsx" ||
+        from === "components/marketing-footer.tsx")
+    )
+      continue;
     const to = destinationFor(from);
     claim(to, "base");
     files.push({ from, to, owner: "base", text: isTextTemplate(from) });
@@ -234,23 +335,26 @@ export function plan(resolved: ResolvedSet, options: PlanOptions): Plan {
       contributions.set(injection.anchor, list);
     }
   }
+  const pages = (options.pages ?? []).map(pageTemplate);
+  for (const { link, file } of pages) {
+    claim(file.to, link.feature);
+    contributions.set(link.anchor, [
+      ...(contributions.get(link.anchor) ?? []),
+      link,
+    ]);
+  }
   const anchors: Plan["anchors"] = [];
   for (const anchor of [...contributions.keys()].sort()) {
+    const entries = contributions.get(anchor) ?? [];
     const region = options.anchorBodies[anchor];
     if (region === undefined) {
       throw new ResolveError(
-        `Anchor "${anchor}" is not present in the base template but ${contributions
-          .get(anchor)!
+        `Anchor "${anchor}" is not present in the base template but ${entries
           .map((entry) => entry.feature)
           .join(", ")} injects into it.`,
       );
     }
-    const rendered = renderAnchor(
-      anchor,
-      contributions.get(anchor)!,
-      region.body,
-      region.indent,
-    );
+    const rendered = renderAnchor(anchor, entries, region.body, region.indent);
     anchors.push({
       anchor,
       file: ANCHOR_FILES[anchor],
@@ -262,18 +366,22 @@ export function plan(resolved: ResolvedSet, options: PlanOptions): Plan {
     });
   }
 
-  // Setup steps, ordered by feature order then declaration order.
-  const setup: PlannedSetupStep[] = [];
-  for (const feature of resolved.features) {
-    for (const step of feature.setup ?? []) {
-      setup.push({ ...step, feature: feature.id });
-    }
-  }
+  const setup = setupPlan(
+    resolved.features,
+    options.connections,
+    options.connectionCatalog,
+  );
 
   const generated = generateFiles(resolved.features, options, env);
+  generated.push(...pages.map((page) => page.file));
 
   return {
     version: 1,
+    mode: workspace
+      ? "internal"
+      : resolved.order.includes("billing")
+        ? "subscription"
+        : undefined,
     projectName: options.projectName,
     projectTitle: options.projectTitle,
     connectName: options.connectName,
@@ -331,11 +439,19 @@ function generateFiles(
 // the allowlist has to ship with the project or the very first `pnpm install`
 // exits non-zero. Both entries compile native or platform-specific binaries
 // that the toolchain cannot run without.
-const PNPM_WORKSPACE = `# pnpm refuses to run a dependency's build script until it is named here, and
+export const LEGACY_PNPM_WORKSPACE = `# pnpm refuses to run a dependency's build script until it is named here, and
 # without these two the first install fails with ERR_PNPM_IGNORED_BUILDS.
 allowBuilds:
   esbuild: true
   unrs-resolver: true
+`;
+
+// Match the workspace. These optional just-bash compression codecs would
+// otherwise run native install scripts that the starter doesn't require.
+export const PNPM_WORKSPACE = `${LEGACY_PNPM_WORKSPACE}
+ignoredOptionalDependencies:
+  - "@mongodb-js/zstd"
+  - "node-liblzma"
 `;
 
 function quote(value: string): string {
@@ -389,7 +505,8 @@ export function isIntegrationId(value: unknown): value is IntegrationId {
 
   const entries = ids
     .map((id) => {
-      const connection = options.connectionCatalog[id]!;
+      const connection = options.connectionCatalog[id];
+      if (!connection) throw new ResolveError(`Unknown connection "${id}".`);
       const note = connection.urlNote
         ? `${connection.urlNote
             .split("\n")

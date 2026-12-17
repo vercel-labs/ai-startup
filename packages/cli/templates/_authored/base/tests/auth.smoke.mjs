@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { neon } from "@neondatabase/serverless";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-http";
+import { neonClient } from "../lib/db/neon.ts";
 import { account, session, user } from "../lib/db/schema/auth.ts";
 import { startProductionServer } from "./helpers/production-server.mjs";
 
@@ -38,8 +38,13 @@ function sessionCookie(response) {
 test("Better Auth works end to end against next start and Neon", {
   timeout: 90_000,
 }, async (t) => {
-  assert.ok(process.env.DATABASE_URL, "Development DATABASE_URL is required");
-  const db = drizzle({ client: neon(process.env.DATABASE_URL) });
+  const connection = process.env.APP_DATABASE_URL || process.env.DATABASE_URL;
+  assert.ok(connection, "Development DATABASE_URL is required");
+  const db = drizzle({ client: neonClient(connection) });
+  const internal = existsSync(
+    new URL("../lib/workspace/access.ts", import.meta.url),
+  );
+  const sql = neonClient(connection);
   const email = `auth-smoke-${randomUUID()}@example.test`;
   const password = `Smoke-${randomUUID()}`;
   const name = "Auth Smoke Test";
@@ -47,17 +52,25 @@ test("Better Auth works end to end against next start and Neon", {
   // This address is unique to this test. Cascades remove only its accounts/sessions.
   t.after(async () => {
     await query(() => db.delete(user).where(eq(user.email, email)));
+    if (internal)
+      await query(
+        () => sql`delete from workspace_member where email = ${email}`,
+      );
     const leftover = await query(() =>
       db.select({ id: user.id }).from(user).where(eq(user.email, email)),
     );
     assert.equal(leftover.length, 0, "temporary auth user must be removed");
   });
 
-  async function request(path, { cookie, body, originHeader = origin } = {}) {
+  async function request(
+    path,
+    { cookie, body, invite, originHeader = origin } = {},
+  ) {
     return fetch(new URL(path, origin), {
       method: body === undefined ? "GET" : "POST",
       redirect: "manual",
       headers: {
+        ...(invite ? { "x-workspace-invite": invite } : {}),
         ...(cookie ? { Cookie: cookie } : {}),
         ...(body === undefined
           ? {}
@@ -108,7 +121,20 @@ test("Better Auth works end to end against next start and Neon", {
     assert.equal(response.status, 403);
   });
 
+  const invite = internal ? randomBytes(32).toString("hex") : undefined;
+  if (internal) {
+    const refused = await request("/api/auth/sign-up/email", {
+      body: { email, password, name },
+    });
+    assert.equal(refused.status, 403);
+    const hash = createHash("sha256").update(invite).digest("hex");
+    await query(
+      () => sql`insert into workspace_member(email,invite_hash,expires_at)
+      values (${email},${hash},now() + interval '1 hour')`,
+    );
+  }
   const signup = await request("/api/auth/sign-up/email", {
+    invite,
     body: { email, password, name },
   });
   assert.equal(signup.status, 200, "email sign-up should succeed");
@@ -172,7 +198,7 @@ test("Better Auth works end to end against next start and Neon", {
         );
         assert.equal((await request("/plans", { cookie })).status, 200);
         // Give only this temporary user a free plan. Deleting the user cascades.
-        const sql = neon(process.env.DATABASE_URL);
+        const sql = neonClient(connection);
         await query(
           () => sql`insert into subscription (user_id, plan, status)
           values (${userId}, 'free', 'active')`,
@@ -186,10 +212,70 @@ test("Better Auth works end to end against next start and Neon", {
       );
       const assistant = await request("/dashboard/agent", { cookie });
       assert.equal(assistant.status, 200);
-      assert.ok((await assistant.text()).includes("Assistant"));
+      if (internal) {
+        for (const route of ["skills", "settings"]) {
+          assert.equal(
+            (await request(`/dashboard/${route}`, { cookie })).status,
+            200,
+          );
+        }
+        const response = await request("/eve/v1/skills", { cookie });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+        const skills = await response.json();
+        assert.ok(Array.isArray(skills));
+        for (const skill of skills) {
+          assert.deepEqual(Object.keys(skill).sort(), ["description", "name"]);
+          assert.equal(typeof skill.description, "string");
+        }
+        if (
+          existsSync(
+            new URL("../agent/skills/weekly-update/SKILL.md", import.meta.url),
+          )
+        ) {
+          assert.ok(skills.some(({ name }) => name === "weekly-update"));
+          const preview = await request(
+            "/dashboard/agent?skill=weekly-update",
+            { cookie },
+          );
+          assert.equal(preview.status, 200);
+          assert.match(await preview.text(), /Use the weekly-update skill\./);
+        }
+        const [accepted] = await query(
+          () =>
+            sql`select invite_hash is null as used from workspace_member where email=${email}`,
+        );
+        assert.equal(accepted.used, true);
+      } else assert.ok((await assistant.text()).includes("Assistant"));
       const profile = await request("/api/private/profile", { cookie });
       assert.equal(profile.status, 200);
       assert.equal((await profile.json()).user?.email, email);
+    },
+  );
+
+  await t.test(
+    "chat history lists the latest titles first across pages",
+    async () => {
+      const sql = neonClient(connection);
+      const prefix = randomUUID();
+      // These are only metadata fixtures for this temporary account. No model calls.
+      await query(
+        () => sql`insert into conversation (session_id, user_id, title, updated_at)
+      select ${prefix} || n::text, ${userId}, 'Chat ' || n::text,
+        now() + n * interval '1 second' from generate_series(1,21) as n`,
+      );
+      const first = await request("/api/private/chats", { cookie });
+      assert.equal(first.status, 200);
+      assert.match(first.headers.get("cache-control") ?? "", /no-store/);
+      const { chats, more } = await first.json();
+      assert.equal(chats.length, 20);
+      assert.equal(more, true);
+      assert.deepEqual(chats[0], { id: `${prefix}21`, title: "Chat 21" });
+      const last = await request("/api/private/chats?offset=20", { cookie });
+      assert.deepEqual(await last.json(), {
+        chats: [{ id: `${prefix}1`, title: "Chat 1" }],
+        more: false,
+      });
     },
   );
 
@@ -232,4 +318,23 @@ test("Better Auth works end to end against next start and Neon", {
       );
     },
   );
+  if (internal)
+    await t.test(
+      "suspended members immediately lose dashboard and API access",
+      async () => {
+        await query(
+          () =>
+            sql`update workspace_member set suspended=true where email=${email}`,
+        );
+        assert.equal(
+          (await request("/api/private/profile", { cookie })).status,
+          401,
+        );
+        assert.equal((await request("/eve/v1/skills", { cookie })).status, 401);
+        assert.equal(
+          (await request("/dashboard/settings", { cookie })).status,
+          307,
+        );
+      },
+    );
 });

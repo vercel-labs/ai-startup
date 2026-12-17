@@ -30,3 +30,21 @@ test("a command wraps inside the frame instead of past it", () => {
   assert.ok(lines.every((line) => line.length <= 40));
   assert.equal(lines.join(" "), command);
 });
+
+test("option descriptions align at normal widths and stack in a narrow terminal", async () => {
+  const { formatRows } = await import("../src/tui/layout.ts");
+  const { stripAnsi, width } = await import("../src/tui/ansi.ts");
+  const rows = [
+    [
+      "--pages <PATHS>",
+      "Add a public page or a signed-in page with a navigation link",
+    ],
+    ["--yes", "Apply changes"],
+  ];
+  const wide = formatRows(rows, 64).map(stripAnsi);
+  assert.equal(wide[0].indexOf("Add"), wide[2].indexOf("Apply"));
+  assert.equal(wide[1].search(/\S/), wide[0].indexOf("Add"));
+  const narrow = formatRows(rows, 36);
+  assert.equal(stripAnsi(narrow[0]), "  --pages <PATHS>");
+  assert.ok(narrow.every((line) => width(line) <= 36));
+});

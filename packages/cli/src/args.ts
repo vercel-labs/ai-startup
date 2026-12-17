@@ -25,22 +25,46 @@ const BOOLEAN_FLAGS = new Set([
   "all-integrations",
   "no-integrations",
   "json",
+  "fix",
+  "summary",
+  "agent",
+  "wait",
+  "open",
+  "allow-deploy",
+  "allow-live-stripe",
+  "registry",
+  "verbose",
 ]);
 
 const VALUE_FLAGS = new Set([
+  "mode",
   "name",
   "title",
   "features",
   "integrations",
+  "eve",
+  "pages",
   "connect-name",
   "package-manager",
   "dir",
+  "oauth-file",
+  "email",
+  "origin",
 ]);
 
 /** Value flags that collect: a repeat adds to the list instead of replacing it. */
-const LIST_FLAGS = new Set(["features", "integrations"]);
+const LIST_FLAGS = new Set(["features", "integrations", "eve", "pages"]);
 
-export const COMMANDS = ["create", "setup", "list", "help", "version"] as const;
+export const COMMANDS = [
+  "create",
+  "add",
+  "setup",
+  "doctor",
+  "owner",
+  "list",
+  "help",
+  "version",
+] as const;
 
 const ALIASES = new Map([
   ["h", "help"],
@@ -49,14 +73,30 @@ const ALIASES = new Map([
   ["n", "name"],
 ]);
 
-export class ArgError extends Error {}
+export class ArgError extends Error {
+  readonly topic?: string;
+
+  constructor(message: string, topic?: string) {
+    super(message);
+    this.topic = topic;
+  }
+}
 
 export function parseArgs(argv: string[]): ParsedArgs {
   const positional: string[] = [];
   const flags = new Map<string, string | boolean>();
 
+  const known: ReadonlySet<string> = new Set(COMMANDS);
+  const topic = () =>
+    positional[0]
+      ? known.has(positional[0])
+        ? positional[0]
+        : "create"
+      : undefined;
+
   for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index]!;
+    const token = argv[index];
+    if (token === undefined) break;
     if (token === "--") {
       positional.push(...argv.slice(index + 1));
       break;
@@ -71,7 +111,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
     if (VALUE_FLAGS.has(name)) {
       const value = inlineValue ?? argv[++index];
-      if (value === undefined) throw new ArgError(`--${name} needs a value.`);
+      if (
+        value === undefined ||
+        (inlineValue === undefined &&
+          (value.startsWith("--") ||
+            (ALIASES.has(value.slice(1)) && value.startsWith("-"))))
+      )
+        throw new ArgError(`--${name} needs a value.`, topic());
       const previous = flags.get(name);
       flags.set(
         name,
@@ -83,19 +129,29 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
     if (BOOLEAN_FLAGS.has(name)) {
       if (inlineValue !== undefined) {
+        if (
+          [
+            "agent",
+            "open",
+            "wait",
+            "allow-deploy",
+            "allow-live-stripe",
+          ].includes(name) &&
+          !["true", "false"].includes(inlineValue)
+        )
+          throw new ArgError(`--${name} accepts only true or false.`, topic());
         flags.set(name, inlineValue !== "false");
       } else {
         flags.set(name, true);
       }
       continue;
     }
-    throw new ArgError(
-      `Unknown option "--${name}". Run \`ai-startup --help\` to see what is available.`,
-    );
+    throw new ArgError(`Unknown option "--${name}".`, topic());
   }
 
-  const known: ReadonlySet<string> = new Set(COMMANDS);
   const first = positional[0];
+  if (!first && flags.get("help") === true)
+    return { command: "help", positional, flags };
   if (first && known.has(first)) {
     return { command: positional.shift() ?? "create", positional, flags };
   }

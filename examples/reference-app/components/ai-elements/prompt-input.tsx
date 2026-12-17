@@ -56,7 +56,9 @@ export const PromptInput = ({
       onSubmit={handleSubmit}
       {...props}
     >
-      <InputGroup className="overflow-hidden">{children}</InputGroup>
+      <InputGroup className="overflow-hidden rounded-2xl shadow-sm has-disabled:bg-transparent has-disabled:opacity-100">
+        {children}
+      </InputGroup>
     </form>
   );
 };

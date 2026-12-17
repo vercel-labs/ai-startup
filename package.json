@@ -12,6 +12,7 @@
     "build": "node scripts/workspace.mjs build",
     "lint": "turbo run lint",
     "test": "node scripts/workspace.mjs test",
+    "test:cli": "bash scripts/test-cli.sh",
     "format": "biome format --write .",
     "format:check": "biome format ."
   },

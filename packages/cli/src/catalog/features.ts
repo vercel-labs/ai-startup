@@ -16,7 +16,7 @@ const core = defineFeature({
   label: "Core application",
   group: "core",
   description:
-    "Next.js, Tailwind, vendored shadcn UI, marketing landing page, and the light/dark theme.",
+    "Next.js, Tailwind, vendored shadcn UI and the light/dark theme.",
   forced: true,
   noTemplate: true,
   env: [
@@ -30,6 +30,12 @@ const core = defineFeature({
     },
   ],
   setup: [
+    {
+      id: "preflight",
+      title: "Check Vercel CLI",
+      kind: "manual",
+      detail: "Verify the CLI and signed-in account before provisioning.",
+    },
     {
       id: "vercel-link",
       title: "Link a Vercel project",
@@ -67,10 +73,10 @@ const database = defineFeature({
   ],
   setup: [
     {
-      id: "neon-install",
+      id: "neon",
       title: "Provision a Neon database",
       kind: "vercel-integration",
-      argv: ["install", "neon", "--name", TOKENS.projectName],
+      argv: ["install", "neon", "--name", TOKENS.projectName, "--no-env-pull"],
       interactive: true,
       detail:
         "Opens the Vercel Marketplace flow. Accept the provider terms and pick a plan yourself, then enable the Development environment so local work has credentials.",
@@ -91,6 +97,13 @@ const database = defineFeature({
     },
   ],
   setupNotes: `
+Vercel-managed Neon URLs can omit the password. The app and \`db:push\`
+use short-lived integration tokens. If local access expires, pull the
+Development environment again with \`npx ai-startup setup\`. For a manual
+connection, set \`APP_DATABASE_URL\` and optionally \`APP_DATABASE_URL_UNPOOLED\`
+for the same branch. Apply migrations separately to each hosted database.
+Never commit connection strings.
+
 Drizzle's \`db:push\` is for a disposable development database. It prints the SQL
 it applies and asks before any statement that loses data; baseline an existing
 database explicitly instead of pushing into it.
@@ -123,16 +136,6 @@ const auth = defineFeature({
         "Origin the app is served from. On Vercel, omit it to use the platform hostname.",
     },
   ],
-  setup: [
-    {
-      id: "auth-secret-preview",
-      title: "Store a separate auth secret for Preview and Production",
-      kind: "vercel-env-add",
-      optional: true,
-      detail:
-        "Generates a fresh secret per environment and pipes it to Vercel. The local secret is never uploaded.",
-    },
-  ],
 });
 
 const agent = defineFeature({
@@ -161,7 +164,7 @@ const agent = defineFeature({
       source: "user",
       required: false,
       description:
-        "Server-only Vercel AI Gateway key. A linked Vercel project can supply OIDC instead. The default models are on the free tier; larger models are billed to the team.",
+        "Server-only Vercel AI Gateway key. A linked Vercel project can supply OIDC instead. Model availability depends on the team; larger models are billed to the team.",
     },
   ],
   setup: [
@@ -170,18 +173,14 @@ const agent = defineFeature({
       title: "Check AI Gateway model access",
       kind: "gateway-check",
       detail:
-        "Asks AI Gateway whether this team can use the models in agent/agent.ts. The defaults are on the free tier, so this passes for a new team; it catches a model you changed to one the team's plan does not cover, and offers to switch models or buy credits.",
+        "Asks AI Gateway whether this team can use the models in agent/agent.ts. Primary and fallback availability depend on the team’s access.",
     },
   ],
   setupNotes: `
 The assistant is disabled until it can reach a model. Supply
 \`AI_GATEWAY_API_KEY\` locally, or link the project so \`VERCEL_OIDC_TOKEN\`
-covers it. The default models (\`google/gemini-2.5-flash\`, falling back to
-\`openai/gpt-5-mini\`) are on AI Gateway's free
-tier, so no credits are needed to start. A larger model needs AI Gateway
-credits; until the team has them, every message fails with "The assistant
-could not answer that message", and neither the build nor the deploy says so.
-\`agent/agent.ts\` caps a session at $10 of token cost; that is a checkpoint
+covers it. Check model availability for this team. A successful
+build does not verify primary or fallback access. \`agent/agent.ts\` caps a session at $10 of token cost; that is a checkpoint
 that pauses the session, not a guaranteed spending cap.
 `,
 });
@@ -320,11 +319,10 @@ const integrations = defineFeature({
   ],
   setup: [
     {
-      id: "connect-create",
+      id: "connect",
       title: "Create the Vercel Connect connectors",
       kind: "vercel-connect",
-      detail:
-        "One connector per selected integration, attached to this project. Until a connector exists the page shows the service as Not configured.",
+      detail: "Each person authorizes their own account after signing in.",
     },
   ],
   setupNotes: `
@@ -396,7 +394,8 @@ const botProtection = defineFeature({
     {
       anchor: "instrumentation-client",
       kind: "append",
-      content: "initBotId({ protect: botIdProtectedRoutes });",
+      content:
+        "if (process.env.NEXT_PUBLIC_VERCEL_ENV) initBotId({ protect: botIdProtectedRoutes });",
       imports: [
         { from: "botid/client/core", named: ["initBotId"] },
         { from: "@/lib/botid", named: ["botIdProtectedRoutes"] },
@@ -416,35 +415,6 @@ enforcement. Local and non-Vercel development use BotID's development
 behaviour because hosted classification is unavailable there. It complements
 rather than replaces authentication or rate limiting.
 `,
-});
-
-const dashboardExample = defineFeature({
-  id: "dashboard-example",
-  label: "Example dashboard screen",
-  group: "content",
-  description:
-    "The shadcn dashboard-01 cards, chart, and sortable data table, as a starting point to replace.",
-  recommended: true,
-  dependencies: {
-    "@dnd-kit/core": "^6.3.1",
-    "@dnd-kit/modifiers": "^9.0.0",
-    "@dnd-kit/sortable": "^10.0.0",
-    "@dnd-kit/utilities": "^3.2.2",
-    "@tanstack/react-table": "^9.2.4",
-  },
-  injections: [
-    {
-      anchor: "sidebar-nav",
-      kind: "append",
-      priority: 30,
-      content: `{
-  title: "Example",
-  url: "/dashboard/example",
-  icon: <LayoutDashboardIcon />,
-},`,
-      imports: [{ from: "lucide-react", named: ["LayoutDashboardIcon"] }],
-    },
-  ],
 });
 
 const billing = defineFeature({
@@ -551,6 +521,12 @@ STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_"),`,
       imports: [{ from: "@/lib/billing/usage", named: ["agentAdmission"] }],
     },
     {
+      anchor: "schedule-admission",
+      kind: "append",
+      content: "if (await agentAdmission(owner.id)) return null;",
+      imports: [{ from: "@/lib/billing/usage", named: ["agentAdmission"] }],
+    },
+    {
       // Every model call is clamped and charged to the session's user before
       // it is sent, so a reply cut off by Stop is still metered.
       anchor: "agent-model",
@@ -604,6 +580,57 @@ import a live Stripe account on the Marketplace resource; redeploy afterwards.
 `,
 });
 
+const internal = defineFeature({
+  id: "internal",
+  label: "Internal workspace",
+  group: "core",
+  description: "Invite-only team access, private chats and shared Eve skills.",
+  implied: true,
+  scripts: {
+    "workspace:owner":
+      "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/workspace-owner.ts",
+  },
+  injections: [
+    {
+      anchor: "schema-exports",
+      kind: "append",
+      content: 'export { workspaceMember } from "./workspace";',
+    },
+    {
+      anchor: "db-tables",
+      kind: "append",
+      content: '"workspace_member",',
+    },
+    {
+      anchor: "schedule-admission",
+      kind: "append",
+      content:
+        "if (!(await activeMember(owner.id))) { await schedule.disable(); return null; }",
+      imports: [{ from: "@/lib/workspace/access", named: ["activeMember"] }],
+    },
+  ],
+  setupNotes: `
+After applying the schema, run \`pnpm run workspace:owner you@example.com\` against
+the database used by the workspace. Replace the example with your own address.
+Open the printed /sign-up link on that installation. The invitation is private,
+single-use and expires in 48 hours. Use Settings to invite other people.
+One project and database serve one team. Use a separate database for each team.
+Chats, connected accounts and schedules belong to individuals.
+
+### Customize the assistant
+
+Edit \`agent/instructions.md\` for shared guidance. Copy a folder like
+\`agent/skills/weekly-update/\`, give it a new name and edit the description and
+steps in \`SKILL.md\`. Review changes in Git and redeploy. The Skills page lists
+Eve's compiled skills and opens each in an editable private chat.
+
+For shared channels or tasks, run \`npx ai-startup add channel/slack\` or
+\`npx ai-startup add extension/board\` (experimental). Check access before
+deploying. Channels and registry connections have their own permissions.
+Review AI Gateway budgets for this project.
+`,
+});
+
 const deploy = defineFeature({
   id: "deploy",
   label: "Deploy to Vercel",
@@ -613,19 +640,19 @@ const deploy = defineFeature({
   recommended: true,
   setup: [
     {
-      id: "deploy-env",
-      title: "Upload environment variables to Vercel",
+      id: "env-upload",
+      title: "Store deployment secrets",
       kind: "vercel-env-add",
       detail:
-        "Pushes the values the deployed app needs. Secrets are piped, never placed in argv or printed.",
+        "Creates separate auth secrets for Preview and Production. Existing secrets are preserved. The local secret stays private.",
     },
     {
-      id: "deploy-preview",
-      title: "Deploy a preview",
+      id: "deploy",
+      title: "Deploy to Vercel",
       kind: "vercel-deploy",
       argv: ["deploy"],
       detail:
-        "A new project's first deployment becomes Production, so the walkthrough deploys a preview first and lets you promote deliberately.",
+        "A first deployment may go to Production. Resuming setup verifies a recorded deployment without submitting another.",
     },
   ],
 });
@@ -643,8 +670,8 @@ export const features: Feature[] = [
   observability,
   botProtection,
   firewall,
-  dashboardExample,
   billing,
+  internal,
   deploy,
 ];
 

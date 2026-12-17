@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { startProductionServer } from "./helpers/production-server.mjs";
 
@@ -23,19 +24,59 @@ test(`${dev ? "development" : "production"} Next/EVE integration fails closed wi
     assert.deepEqual(await response.json(), { ok: true, status: "ready" });
     assert.equal(response.headers.get("cache-control"), "no-store");
   });
+  await t.test("homepage serves the package or generated app", async () => {
+    const response = await request("/");
+    if (existsSync(new URL("../lib/workspace/access.ts", import.meta.url))) {
+      assert.equal(response.status, 307);
+      assert.match(
+        response.headers.get("location") ?? "",
+        /\/dashboard\/agent/,
+      );
+      const skills = await request("/eve/v1/skills");
+      assert.equal(skills.status, 401);
+      assert.match(skills.headers.get("cache-control") ?? "", /no-store/);
+      for (const path of ["skills", "settings"]) {
+        const restricted = await request(`/dashboard/${path}`);
+        assert.equal(restricted.status, 307);
+        assert.match(restricted.headers.get("location") ?? "", /\/sign-in/);
+      }
+      return;
+    }
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    if (existsSync(new URL("../app/(labs)/page.tsx", import.meta.url))) {
+      assert.match(html, /npx ai-startup/);
+      assert.doesNotMatch(html, /href="\/(example|sign-up|pricing)"/);
+      assert.equal((await request("/example")).status, 404);
+      return;
+    }
+    assert.match(html, /One AI agent/);
+    assert.match(html, /across your apps/);
+    assert.match(html, /href="\/sign-up"/);
+    assert.match(html, /href="\/dashboard"/);
+    assert.match(html, /Get started/);
+    assert.doesNotMatch(html, /REFERENCE APP \/ FOUNDATION|payments/i);
+  });
   await t.test(
-    "marketing page links to signup and the protected dashboard",
+    "chat history requires sign-in and is never cached",
     async () => {
-      const response = await request("/");
-      assert.equal(response.status, 200);
-      const html = await response.text();
-      assert.match(html, /Your next idea/);
-      assert.match(html, /href="\/sign-up"/);
-      assert.match(html, /href="\/dashboard"/);
-      assert.match(html, /Get started/);
-      assert.doesNotMatch(html, /REFERENCE APP \/ FOUNDATION|payments/i);
+      const response = await request("/api/private/chats");
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/);
     },
   );
+  for (const method of ["GET", "POST"]) {
+    await t.test(`${method} schedules requires sign-in`, async () => {
+      const response = await request("/eve/v1/schedules", { method });
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+    });
+  }
+  await t.test("schedules page requires sign-in", async () => {
+    const response = await request("/dashboard/schedules");
+    assert.ok([307, 308].includes(response.status));
+    assert.match(response.headers.get("location") ?? "", /\/sign-in/);
+  });
   await t.test("dashboard requires sign-in", async () => {
     const response = await request("/dashboard");
     assert.ok([307, 308].includes(response.status));

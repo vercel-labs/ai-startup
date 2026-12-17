@@ -18,26 +18,28 @@ import {
 // visitors to sign-up; the real plan choice happens on /plans after that.
 export function PricingSection() {
   return (
-    <section aria-labelledby="pricing-heading" className="space-y-8">
-      <div className="mx-auto max-w-2xl space-y-3 text-center">
-        <h2
-          id="pricing-heading"
-          className="text-3xl font-semibold tracking-tight sm:text-4xl"
-        >
-          Start free. Pay as you grow.
-        </h2>
-        <p className="leading-7 text-muted-foreground">
-          Every plan includes the workspace and the assistant. Plans differ in
-          how much you can ask it each month.
-        </p>
-      </div>
-      <PlanCards />
-      <div className="flex justify-center">
-        <Button asChild variant="outline">
-          <Link href="/pricing">
-            Compare plans <ArrowRightIcon aria-hidden="true" />
-          </Link>
-        </Button>
+    <section aria-labelledby="pricing-heading">
+      <div className="mx-auto max-w-5xl space-y-8 px-5 py-14 sm:px-6 md:py-24">
+        <div className="space-y-3">
+          <h2
+            id="pricing-heading"
+            className="text-2xl font-semibold tracking-tight"
+          >
+            Plans and pricing
+          </h2>
+          <p className="text-muted-foreground">
+            Start free and choose a higher monthly token allowance as you need
+            it.
+          </p>
+        </div>
+        <PlanCards />
+        <div className="flex justify-center">
+          <Button asChild variant="outline">
+            <Link href="/pricing">
+              Compare plans <ArrowRightIcon aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
       </div>
     </section>
   );

@@ -77,7 +77,7 @@ export interface Quota {
 // Shown when a message is refused for quota and when a reply is stopped
 // partway because it used up the allowance, so both read the same.
 export const QUOTA_EXCEEDED_MESSAGE =
-  "You have used this month's tokens. Upgrade at /dashboard/billing or wait for the month to reset.";
+  "You’ve used all your tokens for this month. Check /dashboard/billing or wait until the first of next month (UTC).";
 
 export function quotaFor(plan: PlanId, used: number): Quota {
   const limit = plans[plan].monthlyTokens;

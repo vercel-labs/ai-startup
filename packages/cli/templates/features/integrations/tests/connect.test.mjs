@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { readIntegrationStatuses } from "../lib/connect.ts";
 import { integrationIds } from "../lib/integrations.ts";
@@ -114,9 +115,9 @@ test("a Connect failure is logged with the integration and error code", async ()
 test("a missing local OIDC token is logged, not swallowed", async () => {
   delete process.env.VERCEL_OIDC_TOKEN;
   fakeConnect(() => json(500, {}));
-  // Point the OIDC refresh at nothing so it fails fast without a linked project.
+  // The SDK searches parent directories for .vercel, including the app root.
   const cwd = process.cwd();
-  process.chdir(new URL("./", import.meta.url).pathname);
+  process.chdir(tmpdir());
   try {
     const statuses = await readIntegrationStatuses(freshUser());
     assert.ok(statuses.every((status) => status === "not-configured"));

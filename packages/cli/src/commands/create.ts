@@ -2,10 +2,9 @@
 // hand off to the setup walkthrough. Generation is offline and reversible up
 // to the moment the first file is written; nothing here provisions anything.
 
-import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
-import { type Feature, ResolveError } from "@ai-startup/feature-kit";
+import { ResolveError } from "@ai-startup/feature-kit";
 import {
   ArgError,
   flagBool,
@@ -18,6 +17,13 @@ import {
   connections,
   defaultConnectionIds,
 } from "../catalog/connections.ts";
+import {
+  installEve,
+  pendingSlack,
+  prepareEve,
+  resumeEve,
+  validateEve,
+} from "../catalog/eve.ts";
 import { featureById, optionalFeatureIds } from "../catalog/features.ts";
 import { readAnchorBodies, readBaseManifest } from "../engine/base.ts";
 import { loadCatalog } from "../engine/catalog.ts";
@@ -34,38 +40,42 @@ import {
   plan,
 } from "../engine/plan.ts";
 import { resolve as resolveFeatures } from "../engine/resolve.ts";
-import { formatCommand, run, which } from "../setup/process.ts";
+import { repositoryRoot } from "../setup/link.ts";
+import { cliCommand, formatCommand, run, which } from "../setup/process.ts";
 import {
   printOutcomes,
   readProjectState,
+  resumeCommand,
   runWalkthrough,
+  setupIncomplete,
 } from "../setup/walkthrough.ts";
-import { bold, dim } from "../tui/ansi.ts";
+import { bold } from "../tui/ansi.ts";
+import { pickIntegrations } from "../tui/integrations.ts";
+import type { Row } from "../tui/layout.ts";
 import {
-  bullet,
   failure,
-  field,
-  heading,
   info,
   intro,
   line,
   log,
   narrateToStderr,
-  note,
   outro,
+  preview,
+  ready,
   spinner,
   success,
+  table,
   warn,
 } from "../tui/output.ts";
 import {
-  type Choice,
   confirm,
   isInteractive,
-  multiselect,
   select,
+  setPromptStreams,
   text,
 } from "../tui/prompt.ts";
 import { VERSION } from "../version.ts";
+import { setupCommand } from "./setup.ts";
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 const CONNECT_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -84,7 +94,7 @@ function toTitle(name: string): string {
   return name
     .split("-")
     .filter(Boolean)
-    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 }
 
@@ -125,11 +135,16 @@ async function packageManagerVersion(
 
 export async function createCommand(args: ParsedArgs): Promise<number> {
   const assumeYes = flagBool(args, "yes") === true;
-  const interactive = isInteractive() && !assumeYes;
   const asJson = flagBool(args, "json") === true;
+  const interactive =
+    isInteractive() && !assumeYes && (!asJson || Boolean(process.stderr.isTTY));
   // --json only has a plan to print, so it implies a dry run.
   const dryRun = asJson || flagBool(args, "dry-run") === true;
-  if (asJson) narrateToStderr();
+  if (asJson) {
+    narrateToStderr();
+    if (interactive)
+      setPromptStreams({ input: process.stdin, output: process.stderr });
+  }
 
   // Checked before anything is resolved so a bad value never reaches the plan.
   const packageManagerFlag = flagString(args, "package-manager");
@@ -147,7 +162,7 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     !CONNECT_NAME_PATTERN.test(connectNameFlag)
   ) {
     throw new ArgError(
-      `--connect-name "${connectNameFlag}" is not usable: letters, digits, dot, dash, and underscore only.`,
+      "--connect-name accepts letters, digits, dot, dash, and underscore only.",
     );
   }
 
@@ -161,21 +176,37 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
-  intro(
-    "ai-startup",
-    "A deployable AI-native startup, wired to the integrations you pick.",
-    {
-      badges: [
-        "marketing site",
-        "authentication",
-        "dashboard",
-        "eve assistant",
-      ],
-      meta: `v${VERSION} · offline generation · nothing is provisioned without your approval`,
-    },
-  );
+  if (!interactive && !asJson) intro("create");
 
-  /* ---- destination and naming ------------------------------------------- */
+  const modeFlag = flagString(args, "mode");
+  if (
+    modeFlag !== undefined &&
+    !["internal", "subscription"].includes(modeFlag)
+  )
+    throw new ArgError("--mode must be internal or subscription.");
+  const featureFlag = flagList(args, "features");
+  const allFeatures = flagBool(args, "all-features");
+  // Preserve the original noninteractive defaults for scripts without a mode.
+  const mode =
+    modeFlag ??
+    (interactive && !featureFlag && !allFeatures
+      ? await select({
+          stage: "Mode",
+          message: "What are you building?",
+          options: [
+            {
+              value: "subscription",
+              label: "A subscription product",
+              hint: "Sell access to your assistant with Stripe. Includes a website and blog.",
+            },
+            {
+              value: "internal",
+              label: "An internal workspace",
+              hint: "Invite your team, share skills and work across your apps. No billing.",
+            },
+          ],
+        })
+      : undefined);
 
   let destinationInput = args.positional[0] ?? flagString(args, "dir");
   if (destinationInput === undefined) {
@@ -187,8 +218,10 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
       return 1;
     }
     destinationInput = await text({
-      message: "Where should it go?",
-      placeholder: "./my-startup",
+      stage: "Project",
+      message: "Project directory",
+      hint: "Choose an empty folder or create a new one.",
+      placeholder: mode === "internal" ? "./my-workspace" : "./my-startup",
       validate: (value) =>
         value.trim() === "" ? "Give a directory path." : undefined,
     });
@@ -198,6 +231,28 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
   try {
     assertDestinationUsable(destination);
   } catch (error) {
+    if (readProjectState(destination)) {
+      if (
+        interactive &&
+        !dryRun &&
+        flagBool(args, "setup") !== false &&
+        (await confirm({
+          message: "This project exists. Resume setup?",
+          yesLabel: "Resume",
+          noLabel: "Cancel",
+        }))
+      )
+        return setupCommand({
+          ...args,
+          command: "setup",
+          positional: [destination],
+        });
+      failure(
+        "This project already exists.",
+        `Resume setup with ${resumeCommand(destination)} or extend it with ai-startup add --dir ${destinationInput}.`,
+      );
+      return 1;
+    }
     failure(
       "Destination is not empty.",
       error instanceof Error ? error.message : String(error),
@@ -205,19 +260,8 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     return 1;
   }
 
-  const defaultName = toProjectName(basename(destination));
-  let projectName = flagString(args, "name") ?? defaultName;
-  if (interactive && flagString(args, "name") === undefined) {
-    projectName = await text({
-      message: "Project name",
-      placeholder: defaultName,
-      hint: "lowercase, used as the package name",
-      validate: (value) =>
-        NAME_PATTERN.test(value)
-          ? undefined
-          : "Lowercase letters, digits, and dashes only.",
-    });
-  }
+  const projectName =
+    flagString(args, "name") ?? toProjectName(basename(destination));
   if (!NAME_PATTERN.test(projectName)) {
     failure(`"${projectName}" is not a usable package name.`);
     return 1;
@@ -227,57 +271,34 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
   /* ---- feature selection ------------------------------------------------- */
 
   const catalog = loadCatalog();
-  const offered = optionalFeatureIds.map((id) => featureById[id]!);
-  // Pre-checked in the selector and taken as-is without a terminal. Billing
-  // is offered but off by default: without it the dashboard is an auth wall,
-  // with it every user picks a plan first.
+  const offered = optionalFeatureIds
+    .map((id) => featureById[id])
+    .filter((feature) => feature !== undefined);
   const recommended = offered
     .filter((feature) => feature.recommended)
     .map((feature) => feature.id);
-
-  let selectedFeatures: string[];
-  const featureFlag = flagList(args, "features");
-  if (flagBool(args, "all-features") === true) {
-    selectedFeatures = offered.map((feature) => feature.id);
-  } else if (featureFlag) {
-    selectedFeatures = featureFlag;
-  } else if (interactive) {
-    // The catalog is ordered by what builds on what, not by theme, so a group
-    // can appear in it twice. Collecting the groups first keeps each heading
-    // to one appearance in the list.
-    const grouped = new Map<string, Feature[]>();
-    for (const feature of offered) {
-      const existing = grouped.get(feature.group);
-      if (existing) existing.push(feature);
-      else grouped.set(feature.group, [feature]);
-    }
-    const choices: Array<Choice<string>> = [];
-    for (const [group, members] of grouped) {
-      choices.push({
-        value: `__${group}`,
-        label: groupLabel(group),
-        separator: true,
-      });
-      for (const feature of members) {
-        choices.push({
-          value: feature.id,
-          label: feature.label,
-          hint: feature.description,
-        });
-      }
-    }
-    selectedFeatures = await multiselect({
-      message: "What should be in it?",
-      options: choices,
-      initialValues: recommended,
-    });
-  } else {
-    selectedFeatures = recommended;
+  let selectedFeatures = allFeatures
+    ? [...optionalFeatureIds]
+    : (featureFlag ?? recommended);
+  if (featureFlag?.includes("internal"))
+    throw new ArgError("Use --mode internal to create a workspace.");
+  if (mode === "internal") {
+    if (featureFlag?.some((id) => id === "blog" || id === "billing"))
+      throw new ArgError(
+        "Internal workspaces do not include billing or a blog.",
+      );
+    selectedFeatures = [
+      ...selectedFeatures.filter((id) => id !== "blog" && id !== "billing"),
+      "internal",
+    ];
+  } else if (mode === "subscription" && !selectedFeatures.includes("billing")) {
+    selectedFeatures = [...selectedFeatures, "billing"];
   }
 
   /* ---- integrations ------------------------------------------------------ */
 
   let selectedConnections: string[];
+  const eve = new Set(flagList(args, "eve"));
   const integrationFlag = flagList(args, "integrations");
   if (flagBool(args, "no-integrations") === true) {
     selectedConnections = [];
@@ -286,25 +307,17 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
   } else if (integrationFlag) {
     selectedConnections = integrationFlag;
   } else if (interactive) {
-    line();
-    log(
-      "Integrations let a signed-in user connect their own accounts, so the assistant can work in them on that person's behalf. Each one needs a Vercel Connect connector, which the setup walkthrough creates for you.",
-    );
-    selectedConnections = await multiselect({
-      message: "Which integrations should the assistant support?",
-      options: connectionIds.map((id) => ({
-        value: id,
-        label: connections[id]!.name,
-        hint: connections[id]!.description,
-      })),
-      initialValues: [...defaultConnectionIds],
-    });
+    const picked = await pickIntegrations();
+    selectedConnections = picked.connections;
+    for (const id of picked.eve) eve.add(id);
   } else {
     selectedConnections = [...defaultConnectionIds];
   }
 
+  const eveIds = [...eve];
+  validateEve(eveIds, selectedConnections);
   const unknownConnections = selectedConnections.filter(
-    (id) => !connections[id],
+    (id) => !Object.hasOwn(connections, id),
   );
   if (unknownConnections.length > 0) {
     failure(
@@ -327,37 +340,10 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
 
   /* ---- connect name ------------------------------------------------------ */
 
-  let connectName = connectNameFlag ?? projectName;
-  if (
-    selectedConnections.length > 0 &&
-    interactive &&
-    connectNameFlag === undefined
-  ) {
-    connectName = await text({
-      message: "Connector name",
-      placeholder: projectName,
-      hint: "connector UIDs become <service>/<name>",
-      validate: (value) =>
-        CONNECT_NAME_PATTERN.test(value)
-          ? undefined
-          : "Letters, digits, dot, dash, and underscore only.",
-    });
-  }
-
+  const connectName = connectNameFlag ?? projectName;
   const packageManager =
     (packageManagerFlag as PackageManager | undefined) ??
-    (interactive
-      ? await select<PackageManager>({
-          message: "Package manager",
-          options: (["pnpm", "npm", "bun", "yarn"] as const).map((id) => ({
-            value: id,
-            label: id,
-            hint: which(id) ? "installed" : "not found on PATH",
-            disabled: which(id) ? undefined : "not installed",
-          })),
-          initialValue: detectPackageManager(),
-        })
-      : detectPackageManager());
+    detectPackageManager();
 
   /* ---- resolve and plan -------------------------------------------------- */
 
@@ -392,60 +378,131 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
 
   /* ---- show the plan ----------------------------------------------------- */
 
-  const summary = [
-    field("Directory", destination),
-    field("Package name", generated.projectName),
-    field("Package manager", generated.packageManager),
-    field("Files", String(plannedFileCount(generated))),
-    field(
-      "Dependencies",
-      `${Object.keys(generated.packageJson.dependencies).length} runtime, ${Object.keys(generated.packageJson.devDependencies).length} dev`,
-    ),
-    "",
-    field("Included", generated.features.join(", ")),
-    field(
-      "Integrations",
-      generated.connections.length > 0
-        ? generated.connections.join(", ")
-        : "none",
-    ),
-  ].join("\n");
-  note("Plan", summary);
+  if (interactive) {
+    const extras = generated.features.filter(
+      (id) => optionalFeatureIds.includes(id) || id === "internal",
+    );
+    const services = generated.connections.map(
+      (id) => connections[id]?.name ?? id,
+    );
+    const review = {
+      mode: generated.mode,
+      install: flagBool(args, "install") !== false,
+      git: flagBool(args, "git") !== false && !repositoryRoot(destination),
+      name: generated.projectName,
+      directory: destinationInput,
+      manager: generated.packageManager,
+      files: plannedFileCount(generated),
+      features: extras.map((id) => featureById[id]?.label ?? id),
+      integrations: services,
+      eve: eveIds,
+      connector: connectName,
+    };
+    if (dryRun) preview(review);
+    else if (
+      !(await confirm({
+        message:
+          flagBool(args, "install") === false
+            ? "Create this project?"
+            : "Create project and install dependencies?",
+        yesLabel: "Create project",
+        noLabel: "Cancel",
+        review,
+      }))
+    ) {
+      outro("Nothing was written.");
+      return 0;
+    }
+  } else if (!asJson) {
+    const summary: Row[] = [
+      ["Directory", destinationInput],
+      ["Package name", generated.projectName],
+      ["Package manager", generated.packageManager],
+      ["Files", String(plannedFileCount(generated))],
+      [
+        "Dependencies",
+        `${Object.keys(generated.packageJson.dependencies).length} runtime, ${Object.keys(generated.packageJson.devDependencies).length} dev`,
+      ],
+      ["Features", generated.features.join(", ")],
+      ["Integrations", generated.connections.join(", ") || "none"],
+    ];
+    if (eveIds.length) summary.push(["Eve", eveIds.join(", ")]);
+    table("Project plan", summary);
+  }
 
   if (dryRun) {
     // The plan above says how many files and where they would go. Printing all
     // of them scrolls everything else off the screen, so the full list stays in
     // --json, where something can actually read it.
     if (asJson) {
-      process.stdout.write(`${JSON.stringify(generated, null, 2)}\n`);
+      const {
+        version,
+        mode,
+        projectName,
+        projectTitle,
+        packageManager,
+        features,
+        addedByDependency,
+        connections,
+        setup,
+      } = generated;
+      const metadata = {
+        cliVersion: VERSION,
+        directory: destinationInput,
+        fileCount: plannedFileCount(generated),
+        sharedSkills: generated.files.flatMap(({ to }) => {
+          const name = /^agent\/skills\/([^/]+)\/SKILL\.md$/.exec(to)?.[1];
+          return name ? [name] : [];
+        }),
+        requiresUserAction: [
+          ...setup.filter((s) => s.interactive).map((s) => s.id),
+          ...(mode === "internal" ? ["workspace-owner"] : []),
+        ],
+        deployment: {
+          enabled: features.includes("deploy"),
+          firstDeploymentMayBeProduction: features.includes("deploy"),
+        },
+        eve: eveIds,
+      };
+      const data = flagBool(args, "summary")
+        ? {
+            version,
+            mode,
+            projectName,
+            projectTitle,
+            packageManager,
+            features,
+            addedByDependency,
+            connections,
+            setup: setup.map(({ id, title }) => ({ id, title })),
+          }
+        : generated;
+      process.stdout.write(
+        `${JSON.stringify({ ...data, ...metadata }, null, 2)}\n`,
+      );
     }
-    outro(
-      `${bold("Dry run.")} Nothing was written and no network call was made.`,
-    );
+    if (!asJson) outro("Dry run. No files changed.");
     return 0;
-  }
-
-  if (interactive) {
-    const go = await confirm({
-      message: `Create ${generated.projectName} in ${destination}?`,
-      initialValue: true,
-    });
-    if (!go) {
-      outro("Nothing was written.");
-      return 0;
-    }
   }
 
   /* ---- write ------------------------------------------------------------- */
 
-  const writing = spinner("Generating");
+  if (eve.size && flagBool(args, "install") === false)
+    throw new ArgError(
+      "Eve needs to install dependencies. Omit --no-install or add the items later with ai-startup add.",
+    );
+  const items = await prepareEve(destination, eveIds);
+  if (!interactive) line();
+  const writing = spinner("Creating project", interactive);
   let result: ExecuteResult;
   try {
     result = execute(generated, {
       destination,
       catalog,
       engines: readBaseManifest(catalog.templatesRoot).engines,
-      onProgress: (message) => writing.update(message),
+      onProgress: (message) => {
+        if (interactive || flagBool(args, "verbose")) writing.update(message);
+      },
     });
   } catch (error) {
     writing.stop("Generation failed", "failure");
@@ -458,28 +515,23 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     );
     return 1;
   }
-  writing.stop(`Wrote ${result.fileCount} files to ${destination}`);
-  if (result.generatedSecrets.length > 0) {
+  writing.stop(`Wrote ${result.fileCount} files to ${destinationInput}`);
+  if (!interactive && result.generatedSecrets.length > 0) {
     log(
-      `Generated ${result.generatedSecrets.join(", ")} into .env.local (mode 0600, git-ignored). The value was not printed.`,
+      `Saved ${result.generatedSecrets.join(", ")} in .env.local (0600, git-ignored).`,
     );
   }
 
   /* ---- install ----------------------------------------------------------- */
 
+  const project = { name: projectName, status: ["Files created"] };
   let installed = false;
-  const wantsInstall =
-    flagBool(args, "install") ??
-    (interactive
-      ? await confirm({
-          message: `Install dependencies with ${packageManager}?`,
-          initialValue: true,
-        })
-      : true);
+  const wantsInstall = flagBool(args, "install") !== false;
 
   if (wantsInstall) {
     const installing = spinner(
       `Installing dependencies with ${packageManager}`,
+      interactive,
     );
     const install = await run(packageManager, ["install"], {
       cwd: destination,
@@ -487,46 +539,55 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     });
     if (install.code === 0) {
       installing.stop("Dependencies installed");
+      project.status.push("Dependencies installed");
       installed = true;
     } else {
-      installing.stop("Install failed", "failure");
-      log(install.stderr.trim().split("\n").slice(-10).join("\n"));
-      log(
-        `The source is fine. Run \`${packageManager} install\` in ${destination} yourself.`,
+      installing.stop(
+        install.code === 124 ? "Install timed out" : "Install failed",
+        "failure",
       );
+      log("The project files are intact. Setup can retry the install.");
     }
-  } else {
+  } else if (!interactive) {
     log(
       `Skipped install. Run \`${packageManager} install\` when you are ready.`,
     );
   }
 
+  if (wantsInstall && !installed) {
+    resumeEve(destination, eveIds);
+    outro(`Project created. Resume with ${resumeCommand(destination)}.`);
+    return 1;
+  }
+
   /* ---- git --------------------------------------------------------------- */
 
-  const wantsGit =
-    flagBool(args, "git") ??
-    (interactive
-      ? await confirm({
-          message: "Initialize a local git repository?",
-          initialValue: !insideRepository(destination),
-        })
-      : false);
-
-  if (wantsGit) {
-    if (insideRepository(destination)) {
-      warn(
-        "Skipped git init.",
-        "This directory is already inside a repository; creating a nested one is almost never what you want.",
-      );
-    } else {
-      const init = await run("git", ["init", "-q"], { cwd: destination });
-      if (init.code === 0)
+  const git = flagBool(args, "git");
+  if (git !== false && repositoryRoot(destination)) {
+    project.status.push(
+      repositoryRoot(destination) === destination
+        ? "Using existing Git repo"
+        : "Inside a parent Git repository",
+    );
+    if (git) info("Skipped git init.", "Already in a Git repository.");
+  } else if (git ?? interactive) {
+    const init = await run("git", ["init", "-q"], { cwd: destination });
+    if (init.code === 0) {
+      project.status.push("Git initialized");
+      if (!interactive)
         success(
           "Initialized an empty git repository",
           "Local only. No remote was added and nothing was pushed.",
         );
-      else warn("`git init` failed; carrying on.");
-    }
+    } else warn("`git init` failed; carrying on.");
+  }
+
+  let slackPending = false;
+  if (installed && items.length) {
+    const code = await installEve(destination, items, interactive);
+    if (code) return code;
+    slackPending = eve.has("channel/slack") && pendingSlack(destination);
+    if (!slackPending) project.status.push("Eve items installed");
   }
 
   /* ---- setup walkthrough -------------------------------------------------- */
@@ -535,30 +596,39 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     flagBool(args, "setup") ??
     (interactive
       ? await confirm({
-          message: "Walk through Vercel setup now?",
+          project,
+          message: "Set up Vercel now?",
           initialValue: true,
-          yesLabel: "Yes, set it up",
+          yesLabel: "Set up",
           noLabel: "Later",
         })
       : false);
 
-  let setupFailed = false;
   if (wantsSetup) {
     const state = readProjectState(destination);
     if (state) {
       const outcomes = await runWalkthrough({
         state,
         assumeYes: !interactive,
+        skipInstall: !wantsInstall,
         dryRun: false,
       });
-      printOutcomes(outcomes);
-      setupFailed = outcomes.some((outcome) => outcome.status === "failed");
+      printOutcomes(outcomes, destination);
+      if (setupIncomplete(outcomes)) {
+        outro(
+          `${bold(generated.projectTitle)} was created. Setup is incomplete.`,
+        );
+        return 1;
+      }
+      if (outcomes.some((step) => step.status === "stopped")) {
+        outro(`${bold(generated.projectTitle)} was created. Setup paused.`);
+        return 0;
+      }
     }
   }
 
   /* ---- what next ---------------------------------------------------------- */
 
-  heading("Next");
   const directory =
     isAbsolute(destinationInput) || destinationInput.startsWith(".")
       ? destinationInput
@@ -566,50 +636,18 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
   const cdTarget = /^[\w@./:=-]+$/.test(directory)
     ? directory
     : `'${directory.replaceAll("'", "'\\''")}'`;
-  bullet(bold(`cd ${cdTarget}`));
-  if (!installed) bullet(bold(formatCommand(packageManager, ["install"])));
-  if (!wantsSetup)
-    bullet(`${bold("npx ai-startup setup")}  ${dim("— guided Vercel setup")}`);
-  bullet(
-    `${bold(formatCommand(packageManager, ["run", "dev"]))}  ${dim("— http://localhost:3000")}`,
+  ready(
+    generated.projectTitle,
+    [
+      `cd ${cdTarget}`,
+      ...(!installed ? [formatCommand(packageManager, ["install"])] : []),
+      ...(!wantsSetup ? [cliCommand(["setup"])] : []),
+      ...(mode === "internal"
+        ? [formatCommand(packageManager, ["run", "workspace:owner"])]
+        : []),
+      formatCommand(packageManager, ["run", "dev"]),
+    ],
+    slackPending ? "Slack setup is pending." : undefined,
   );
-  bullet("SETUP.md has the full checklist, including anything skipped above.");
-  if (setupFailed) {
-    log(
-      "Fix the setup failures above and run `npx ai-startup setup`; completed steps are detected and skipped.",
-    );
-    outro(`${bold(generated.projectTitle)} was generated, but setup failed.`);
-    return 1;
-  }
-  outro(`${bold(generated.projectTitle)} is ready.`);
   return 0;
-}
-
-function insideRepository(directory: string): boolean {
-  let current = resolve(directory);
-  for (;;) {
-    if (existsSync(resolve(current, ".git"))) return true;
-    const parent = resolve(current, "..");
-    if (parent === current) return false;
-    current = parent;
-  }
-}
-
-function groupLabel(group: string): string {
-  switch (group) {
-    case "content":
-      return "Pages";
-    case "insight":
-      return "Measurement";
-    case "security":
-      return "Protection";
-    case "agent":
-      return "Assistant";
-    case "billing":
-      return "Billing";
-    case "core":
-      return "Platform";
-    default:
-      return group;
-  }
 }

@@ -1,24 +1,26 @@
 # Troubleshooting
 
 **`This prompt needs an interactive terminal`.** A flag is missing. For
-`create`, pass `--yes` together with `--features`, `--integrations`,
-`--package-manager`, and `--no-setup`. For `setup`, pass `--yes` or
-`--dry-run`.
+`create`, pass `--yes` with the chosen mode, integrations and package manager.
+Use `--json` to preview or `--no-setup` to generate locally. For `setup`,
+use `--agent` to apply or `--agent --dry-run` to preview. Handle all terminal work yourself.
 
 **`Destination is not empty`.** The CLI never writes into a non-empty
 directory and never deletes one. Choose a new path, or ask the user what to do
 with the existing directory.
 
-**`npm error could not determine executable to run`.** npm resolved an old
+**`npm error could not determine executable to run`.** For a local or pinned
+CLI, check the selected executable or version before retrying. For the
+default npm command, npm may have resolved an old
 `ai-startup` release that has no command. This happens when the user's npm
 config sets `min-release-age` (check with `npm config get min-release-age`)
 and the newest release is younger than that many days. Run the CLI with
 `npx -y --min-release-age=0 ai-startup@latest` for that one command; don't
 change the user's npm config without asking.
 
-**`Unknown option`.** Flags are strict on purpose. Check
-`ai-startup --help`; the flag may only exist in a newer version, so run with
-`@latest`.
+**`Unknown option`.** Run `ai-startup <command> --help` to check the options
+for that command. For example, use `ai-startup add --help` for additions.
+Check `ai-startup --help` if the command itself is missing.
 
 **Sandbox tools fail locally with "Start Docker".** Without a running Docker
 daemon, `eve dev` falls back to just-bash, which cannot close the network, so
@@ -32,11 +34,34 @@ match its `sk_`/`whsec_` prefix.
 
 **`/api/health/database` returns 503.** The database is unreachable or the
 schema is not applied. Confirm `env-pull` wrote a real `DATABASE_URL`, not the
-`.env.example` placeholder. Then run `<pm> run db:push` again.
+`.env.example` placeholder. Run `doctor --json` and verify the Development database before resuming agent setup.
 
 **`db-push` skipped with `DATABASE_URL missing`.** Neon is not provisioned,
 or its Development environment is off. Have the user enable it on the Neon
-connection in the Vercel dashboard, then run `setup` again.
+connection in the Vercel dashboard, then resume `setup --agent`.
+
+## Slack setup
+
+An expired Vercel Connect request can leave the app linked and Slack pending.
+Keep the app and its existing `.vercel/project.json` link, even if the remote
+project name differs from the folder. If the user deferred Slack, leave it
+pending and continue the other requested work. Do not start another request.
+
+When the user wants to resume and `pendingEve` includes `channel/slack` or an
+older run confirmed dependency installation, work from the existing app.
+
+1. Run `node_modules/.bin/eve add channel/slack --skip-install --non-interactive`
+   yourself. Read the final NDJSON event. On exit 2, inspect the question or
+   prerequisite and follow Eve's continuation using only non-secret answers.
+   Open the approval page privately for the user. Never pass credentials in
+   `--answer`, reuse an expired link or take over another project's connector.
+2. On exit 1, explain the failure and keep Slack pending. On exit 0, check
+   `agent/channels/slack.ts` and verify the intended workspace connection before
+   reporting it connected. If `pendingEve` still lists Slack, run
+   `ai-startup add channel/slack --yes` to refresh the local record.
+   Treat deployment as a separate decision.
+
+## Other integrations
 
 **Connector failed or the integrations page says "Not configured".** Run
 `vercel connect list --all-projects`. The connector must exist *and* be attached to this
@@ -47,24 +72,29 @@ this.
 
 **The assistant says it is disabled, or model calls fail.** Locally it needs
 `AI_GATEWAY_API_KEY` in `.env.local`, or a linked project with a fresh OIDC
-token (`vercel env pull` again, since tokens expire). Never paste a key into
-chat or a command line. Ask the user to add it to `.env.local` themselves.
+token (refresh Development with agent setup, since tokens expire). Never paste a key into
+chat or a command line. Open the project settings for private key entry and refresh Development via agent setup.
 
 **The assistant shows "Working…", then no reply.** A model call failed, and
 apps generated before eve 0.83 drew nothing for a failed turn. Newer apps say
 "The assistant could not answer that message" instead. Find the cause with
 `vercel logs --project <name> --level error --since 1h` and look for
 `model call failed`. `Free tier users do not have access to this model` means
-the team has never bought AI Gateway credits and `agent/agent.ts` names a model
-outside the free tier. The generated defaults are on the free tier, so this
-means the model was changed. The setup step `gateway-models` reports the same
-thing before a deploy and offers to switch back to free-tier models or buy
-credits; a card on file alone does not change the tier.
+the current team cannot use the selected model. Review `gateway-models`
+and the team's available models. An unavailable fallback can leave the
+primary working. Confirm any model switch with the user and never purchase
+credits on their behalf.
 
-**The deploy went to Production.** That is expected for a new project's
-first deployment. Later deploys are previews; promote one deliberately with
-`vercel promote`.
+**Port 3000 is occupied.** Pick an available port, use it for both
+`APP_URL` and `BETTER_AUTH_URL` in the child environment and pass it to
+`dev --port <port>`. Test that origin without changing the saved settings.
 
-**Re-running is unclear.** `ai-startup setup <dir> --dry-run --json` lists the
-steps for this app without touching anything. `SETUP.md` has the exact
-command for every step that was skipped.
+**The deploy went to Production.** A first deploy may go to Production.
+Use the deployment outcome's `target` and URL. If health redirects to a
+Vercel sign-in page, record that the route is protected and unverified. A
+302 by itself does not establish the cause. Leave protection enabled.
+
+**Resuming setup.** Run `ai-startup doctor --json` yourself and inspect
+`outcomes` from `setup --agent`. A verified recorded deployment is reused.
+A waiting browser handoff needs no terminal work from the user. Resume
+`setup --agent --wait` for Marketplace checks. Use the selected CLI throughout.
