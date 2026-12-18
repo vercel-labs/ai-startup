@@ -1,4 +1,10 @@
-import { ArrowUp, Plus } from "lucide-react";
+import {
+  ArrowUp,
+  CreditCard,
+  MessageSquare,
+  Plus,
+  UserPlus,
+} from "lucide-react";
 import { IntegrationIcon } from "@/components/integration-icon";
 import styles from "./hero.module.css";
 
@@ -70,12 +76,33 @@ function Workspace() {
   );
 }
 
+const views = [
+  { value: "workspace", label: "Workspace", icon: MessageSquare },
+  { value: "signup", label: "Sign up", icon: UserPlus },
+  { value: "billing", label: "Billing", icon: CreditCard },
+];
+
 export function StartupPreview() {
   return (
     <figure
       className={styles.demo}
       aria-label="Example generated app with signup, a private agent and optional billing"
     >
+      <fieldset className={styles.views}>
+        <legend className="sr-only">Preview screen</legend>
+        {views.map(({ value, label, icon: Icon }) => (
+          <label key={value}>
+            <input
+              className="sr-only"
+              type="radio"
+              name="startup-preview"
+              value={value}
+              defaultChecked={value === "workspace"}
+            />
+            <Icon aria-hidden size={15} /> {label}
+          </label>
+        ))}
+      </fieldset>
       <Signup />
       <Workspace />
       <Billing />

@@ -121,18 +121,19 @@ assistant responds in `agent/instructions.md`.
 
 ## Documentation
 
-- [Quick start](examples/reference-app/public/docs/quick-start.md) and [command reference](examples/reference-app/public/docs/commands.md)
-- [Workspace setup and team skills](examples/reference-app/public/docs/workspaces.md)
-- [Stripe subscriptions and usage limits](examples/reference-app/public/docs/features.md#enable-billing)
-- [Vercel setup and database migrations](examples/reference-app/public/docs/setup.md) and [troubleshooting](examples/reference-app/public/docs/doctor.md)
-- [Adding pages and features](examples/reference-app/public/docs/add.md), [personal connections](examples/reference-app/public/docs/connections.md), and [Eve extensions](examples/reference-app/public/docs/eve.md)
-- [Coding agent setup](examples/reference-app/public/docs/agents.md)
+- [Quick start](apps/web/public/docs/quick-start.md) and [command reference](apps/web/public/docs/commands.md)
+- [Workspace setup and team skills](apps/web/public/docs/workspaces.md)
+- [Stripe subscriptions and usage limits](apps/web/public/docs/features.md#enable-billing)
+- [Vercel setup and database migrations](apps/web/public/docs/setup.md) and [troubleshooting](apps/web/public/docs/doctor.md)
+- [Adding pages and features](apps/web/public/docs/add.md), [personal connections](apps/web/public/docs/connections.md), and [Eve extensions](apps/web/public/docs/eve.md)
+- [Coding agent setup](apps/web/public/docs/agents.md)
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local development, template
 generation, tests, and releases. The [reference app](examples/reference-app)
-supplies the shared code for generated projects.
+supplies the shared code for generated projects. The [website and docs](apps/web)
+run separately with `pnpm --filter web dev`.
 
 ## License
 

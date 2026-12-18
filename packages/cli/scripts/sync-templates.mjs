@@ -46,10 +46,6 @@ const SKIP_DIRS = new Set([
 
 /** Files the generator writes itself, or that must never ship. */
 const EXCLUDED = new Set([
-  // The package homepage and docs belong to the reference site.
-  // Generated projects use the authored marketing page at /.
-  ...walk(appRoot, "app/(labs)"),
-  ...walk(appRoot, "public/docs"),
   // Written by the executor from the plan.
   "package.json",
   "lib/integrations.ts",
@@ -126,6 +122,7 @@ const FEATURE_FILES = {
     "lib/billing/model.ts",
     "lib/billing/plans.ts",
     "lib/billing/portal.ts",
+    "lib/billing/reservation.ts",
     "lib/billing/stripe.ts",
     "lib/billing/subscription.ts",
     "lib/billing/usage.ts",
@@ -299,11 +296,6 @@ const PRUNED = new Set([
   // Browser harnesses stayed in the workspace, so the generated app does not
   // pay for a Chromium download on install.
   "@playwright/test",
-  // The Labs navbar and documentation only ship on the reference site.
-  "@vercel/geistdocs",
-  // Only the Labs documentation renders GitHub Flavored Markdown.
-  "react-markdown",
-  "remark-gfm",
 ]);
 
 /** Owned by a feature manifest instead of the base. */

@@ -44,6 +44,8 @@ export function requestFailure(error: unknown) {
 }
 
 export function replyFailure(message: string) {
+  if (message.includes("Insufficient monthly tokens for this model call."))
+    return "This reply needs more tokens than you have available. Try a shorter chat or check your plan in Billing.";
   if (/this team uses billing test mode/i.test(message))
     return "The assistant can’t reply while the Vercel team is in billing test mode. Ask the app owner to connect AI Gateway to a team with live billing.";
   if (process.env.NODE_ENV === "development") {

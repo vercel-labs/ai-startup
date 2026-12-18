@@ -317,7 +317,7 @@ export function pullEnv(
  * The linked project's production hostname. Vercel assigns one when the
  * project is created, so it exists before the first deployment, and it is not
  * always `<name>.vercel.app`: the name may be taken, and some teams use their
- * own default suffix. `null` means "could not tell", so callers ask instead.
+ * own default suffix. A null result blocks webhook registration.
  */
 export async function productionDomain(
   cwd: string,
@@ -333,7 +333,9 @@ export async function productionDomain(
     ],
     { cwd, timeoutMs: 60_000 },
   );
-  return result.code === 0 ? parseProductionDomain(result.stdout) : null;
+  return result.code === 0
+    ? parseProductionDomain(result.stdout, link.projectId)
+    : null;
 }
 
 /**
@@ -342,7 +344,10 @@ export async function productionDomain(
  * unverified one does not resolve yet. A custom domain wins over the platform
  * default because it is the one the app is meant to be reached at.
  */
-export function parseProductionDomain(stdout: string): string | null {
+export function parseProductionDomain(
+  stdout: string,
+  projectId: string,
+): string | null {
   const start = stdout.indexOf("{");
   if (start === -1) return null;
   let parsed: unknown;
@@ -357,7 +362,17 @@ export function parseProductionDomain(stdout: string): string | null {
   for (const entry of domains) {
     if (!entry || typeof entry !== "object") continue;
     const domain = entry as Record<string, unknown>;
-    if (typeof domain.name !== "string" || domain.verified === false) continue;
+    if (
+      domain.projectId !== projectId ||
+      domain.verified !== true ||
+      typeof domain.name !== "string" ||
+      domain.name.length > 253 ||
+      !domain.name.includes(".") ||
+      !domain.name
+        .split(".")
+        .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+    )
+      continue;
     if (domain.redirect || domain.gitBranch || domain.customEnvironmentId)
       continue;
     production.push(domain.name);

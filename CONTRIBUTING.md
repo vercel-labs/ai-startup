@@ -16,6 +16,7 @@ pnpm install --frozen-lockfile
 
 | Path | What it is |
 | --- | --- |
+| [`apps/web`](apps/web) | The public ai-startup website, CLI guides and docs search. |
 | [`examples/reference-app`](examples/reference-app) | The hand-built Next.js app that supplies the shared template. |
 | [`examples/custom-skills`](examples/custom-skills) | Optional in-chat skill authoring for internal workspaces using Eve and Vercel Blob. |
 | [`packages/cli`](packages/cli) | The `ai-startup` CLI: the feature catalog, the generator, the setup walkthrough, and the templates. |
@@ -104,7 +105,17 @@ For the full agent flow, the agent runs every command. It links the confirmed
 team, runs `setup --agent` and opens Marketplace for your decisions. It
 checks the connection with `--wait` and asks before a possible Production
 release. Owner sign-up opens privately in your browser. See the
-[agent setup protocol](examples/reference-app/public/docs/agents.md#agent-setup-protocol).
+[agent setup protocol](apps/web/public/docs/agents.md#agent-setup-protocol).
+
+## Run the website
+
+Run `pnpm --filter web dev` and open http://localhost:3001. Edit the guides in
+`apps/web/public/docs`. Run `pnpm --filter web build` and then
+`pnpm --filter web test` to check the production site and docs search.
+
+Set the Vercel project's Root Directory to `apps/web` and use the Next.js preset.
+The website needs no application secrets. Keep `examples/reference-app` local
+for template development and testing.
 
 ## Run the reference app
 

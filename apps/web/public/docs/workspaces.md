@@ -20,7 +20,15 @@ npm run workspace:owner
 npm run dev
 ```
 
-Open the printed private path on your workspace domain or local server and register with the invited email. A workspace has one owner. In **Settings**, invite teammates, reissue links, or suspend and restore access. Share each link privately. The app does not send email. Each link works once, lasts 48 hours, and belongs to one address.
+Open the printed private path on your workspace domain or local server and register with the invited email.
+
+Alternatively, with the local server already running, use the CLI to open the private sign-up page directly. Replace the example email and origin with your own. Use one invitation method per workspace.
+
+```bash
+npx ai-startup owner --email owner@example.com --origin http://localhost:3000
+```
+
+A workspace has one owner. In **Settings**, invite teammates, reissue links, or suspend and restore access. Share each link privately. The app does not send email. Each link works once, lasts 48 hours, and belongs to one address.
 
 ## Use team skills
 

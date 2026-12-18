@@ -38,6 +38,11 @@ When you run setup during creation, the summary reports whether Vercel lists the
 | --- | --- |
 | `--dry-run` | Show the steps without applying changes |
 | `--json` | Send progress to stderr and results to stdout |
+| `--agent` | Run setup on a linked project and pause for [browser actions and approvals](agents.md#agent-setup-protocol) |
+| `--open`, `--wait` | In agent mode, open the next Marketplace page or wait for the connection |
+| `--oauth-file <path>` | Provide a private Google OAuth JSON file outside the app in agent mode |
+| `--allow-deploy` | Allow deployment in agent mode, including a possible first production release |
+| `--allow-live-stripe` | Allow live Stripe product and webhook changes in agent mode |
 | `--verbose` | Show commands, full database output and command timings |
 | `--yes` | Run steps without asking for confirmation |
 

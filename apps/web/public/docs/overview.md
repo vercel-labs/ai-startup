@@ -29,6 +29,7 @@ Use the [latest Node.js LTS release](https://nodejs.org/) (24 or newer) to run t
 | [`list`](commands.md#list-options) | Show built-in features and integrations |
 | [`setup [directory]`](setup.md) | Configure services or resume setup |
 | [`doctor [directory]`](doctor.md) | Check your project and services |
+| [`owner [directory]`](workspaces.md#invite-the-owner) | Open private owner sign-up for an internal workspace |
 | [`help [command]`](commands.md#command-help) | Show usage, options, and examples |
 | `--version` | Print the installed CLI version |
 

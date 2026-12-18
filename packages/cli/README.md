@@ -163,12 +163,12 @@ The agent runs the commands. You sign in to services and approve provider reques
 
 ## Documentation
 
-- [Quick start](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/quick-start.md) and [command reference](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/commands.md)
-- [Workspace setup and team skills](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/workspaces.md)
-- [Stripe subscriptions and usage limits](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/features.md#enable-billing)
-- [Vercel setup and database migrations](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/setup.md) and [troubleshooting](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/doctor.md)
-- [Adding pages and features](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/add.md), [personal connections](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/connections.md), and [Eve extensions](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/eve.md)
-- [Coding agent setup](https://github.com/vercel-labs/ai-startup/blob/main/examples/reference-app/public/docs/agents.md)
+- [Quick start](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/quick-start.md) and [command reference](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/commands.md)
+- [Workspace setup and team skills](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/workspaces.md)
+- [Stripe subscriptions and usage limits](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/features.md#enable-billing)
+- [Vercel setup and database migrations](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/setup.md) and [troubleshooting](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/doctor.md)
+- [Adding pages and features](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/add.md), [personal connections](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/connections.md), and [Eve extensions](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/eve.md)
+- [Coding agent setup](https://github.com/vercel-labs/ai-startup/blob/main/apps/web/public/docs/agents.md)
 
 ## License
 
