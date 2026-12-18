@@ -292,7 +292,6 @@ html[class~="dark"] .docs {
   position: relative;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: var(--background);
 }
 .command pre {
   overflow-x: auto;

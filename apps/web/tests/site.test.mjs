@@ -34,8 +34,57 @@ test("the standalone site serves the CLI homepage, guides and search", async (t)
     assert.equal(markdown, await readFile(`public/docs/${file}`, "utf8"));
   }
 
-  const results = await (
-    await get("/api/search?query=npx+ai-startup+doctor")
-  ).json();
-  assert.equal(results[0].url, "/docs/doctor");
+  async function search(query) {
+    const response = await get(
+      `/api/search?query=${encodeURIComponent(query)}`,
+    );
+    return response.json();
+  }
+
+  await t.test(
+    "search groups highlighted matches under each guide",
+    async () => {
+      const results = await search("ai");
+      const pages = new Set();
+      let current;
+      for (const result of results) {
+        if (result.type === "page") {
+          current = result.url;
+          assert.ok(!pages.has(current));
+          pages.add(current);
+          assert.equal(result.breadcrumbs[0], "Docs");
+        } else {
+          assert.equal(result.url.split("#")[0], current);
+          assert.equal(result.breadcrumbs, undefined);
+        }
+      }
+      assert.ok(pages.size > 1);
+      assert.ok(
+        results.some(
+          (result) =>
+            result.type === "text" &&
+            result.contentWithHighlights.some(
+              (part) =>
+                part.styles?.highlight && part.content.toLowerCase() === "ai",
+            ),
+        ),
+      );
+    },
+  );
+
+  await t.test(
+    "CLI shortcuts still open the relevant guide or section",
+    async () => {
+      assert.equal(
+        (await search("npx ai-startup doctor"))[0].url,
+        "/docs/doctor",
+      );
+      assert.equal(
+        (await search("list"))[0].url,
+        "/docs/commands#list-options",
+      );
+      assert.equal((await search("owner"))[0].url, "/docs/workspaces");
+      assert.deepEqual(await search("   "), []);
+    },
+  );
 });

@@ -28,6 +28,9 @@ importers:
       '@vercel/geistdocs':
         specifier: 2.7.5
         version: 2.7.5(@svta/cml-cta@1.0.9(@svta/cml-structured-field-values@1.1.6(@svta/cml-utils@1.6.1))(@svta/cml-utils@1.6.1))(@svta/cml-structured-field-values@1.1.6(@svta/cml-utils@1.6.1))(@svta/cml-utils@1.6.1)(@types/mdast@4.0.4)(@types/react-dom@19.3.0(@types/react@19.3.0))(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(micromark-util-types@2.0.2)(micromark@4.0.2)(next@16.5.1(@opentelemetry/api@1.10.0)(@playwright/test@1.64.1)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)
+      fumadocs-core:
+        specifier: 16.2.2
+        version: 16.2.2(@types/react@19.3.0)(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(next@16.5.1(@opentelemetry/api@1.10.0)(@playwright/test@1.64.1)(@types/node@24.19.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: 1.61.0
         version: 1.61.0(@types/react@19.3.0)(react@19.3.1)
