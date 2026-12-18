@@ -5,7 +5,9 @@ import { dirname, join, resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import { binaryChoices, type PromptStreams } from "../tui/prompt.ts";
+import { marketplaceOutput } from "./marketplace.ts";
 import { run } from "./process.ts";
+import { schemaOutput } from "./schema-output.ts";
 
 export function repositoryRoot(directory: string): string | undefined {
   let current = resolve(directory);
@@ -20,7 +22,7 @@ export function repositoryRoot(directory: string): string | undefined {
 const deployOnPush =
   /Connect this Git repository to automatically deploy changes on every push\?\s*\(y\/N\)\s*$/i;
 
-// Give Vercel a real terminal so that it still offers the same prompts while
+// Give each child a real terminal so that it still offers the same prompts while
 // we relay keys. No transcript is saved. Keep project names out of shell code.
 function terminalCommand(argv: string[], rows: number, columns: number) {
   const script = "/usr/bin/script";
@@ -38,7 +40,6 @@ function terminalCommand(argv: string[], rows: number, columns: number) {
         "-c",
         `${size}; exec "$@"`,
         "sh",
-        "vercel",
         ...argv,
       ],
     };
@@ -48,15 +49,35 @@ function terminalCommand(argv: string[], rows: number, columns: number) {
     const args = argv.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`);
     return {
       command: script,
-      args: ["-qec", `${size}; exec vercel ${args.join(" ")}`, "/dev/null"],
+      args: ["-qec", `${size}; exec ${args.join(" ")}`, "/dev/null"],
     };
   }
 }
 
-export async function runLink(
+export function runVercelInteractive(
   cwd: string,
   argv: string[],
   interactive: boolean,
+  streams?: PromptStreams,
+) {
+  return runInTerminal(cwd, "vercel", argv, interactive, undefined, streams);
+}
+
+export function runSchemaPush(
+  cwd: string,
+  command: string,
+  argv: string[],
+  env: Record<string, string | undefined>,
+) {
+  return runInTerminal(cwd, command, argv, true, env);
+}
+
+async function runInTerminal(
+  cwd: string,
+  command: string,
+  argv: string[],
+  interactive: boolean,
+  env?: Record<string, string | undefined>,
   { input, output }: PromptStreams = {
     input: process.stdin,
     output: process.stderr,
@@ -67,13 +88,18 @@ export async function runLink(
     input.isTTY &&
     output.isTTY &&
     process.env.TERM !== "dumb" &&
-    terminalCommand(argv, output.rows || 24, output.columns || 80);
-  if (!terminal) return run("vercel", argv, { cwd, interactive: true });
+    terminalCommand(
+      [command, ...argv],
+      output.rows || 24,
+      output.columns || 80,
+    );
+  if (!terminal) return run(command, argv, { cwd, env, interactive: true });
 
   const child = spawn(terminal.command, terminal.args, {
     cwd,
     env: {
       ...process.env,
+      ...env,
       SHELL: "/bin/sh",
       NO_COLOR: "1",
       FORCE_COLOR: undefined,
@@ -86,6 +112,7 @@ export async function runLink(
   let selected: boolean | undefined;
   let interrupted = false;
   let nativeYes = false;
+  let gitPromptShown = false;
 
   function draw() {
     const hint = output.columns >= 48 ? "    ← → choose   Enter confirm" : "";
@@ -123,7 +150,7 @@ export async function runLink(
   // Only add controls when Vercel actually asks a binary question. Prompts
   // can be styled and split across chunks. Other input passes straight through.
   child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (data: string) => {
+  function relay(data: string) {
     const visible = stripVTControlCharacters(data);
     if (selected !== undefined && visible.trim()) clear();
     output.write(data);
@@ -133,7 +160,9 @@ export async function runLink(
     const match = /\?\s*\((y\/N|Y\/n)\)([ \t]*)$/.exec(prompt);
     if (match) {
       nativeYes = match[1] === "Y/n";
-      selected = nativeYes || deployOnPush.test(prompt.replace(/\s+/g, " "));
+      const gitPrompt = deployOnPush.test(prompt.replace(/\s+/g, " "));
+      gitPromptShown ||= gitPrompt;
+      selected = nativeYes || gitPrompt;
       if (selected !== nativeYes) {
         // The native hint may already span several writes. Overwrite it in
         // place so it agrees with the choice Enter will send to Vercel.
@@ -144,7 +173,14 @@ export async function runLink(
       output.write("\n");
       draw();
     }
-  });
+  }
+  const receipt =
+    command === "vercel" && argv[0] === "install"
+      ? marketplaceOutput(relay)
+      : undefined;
+  const filter =
+    command === "vercel" ? receipt : schemaOutput((data) => output.write(data));
+  child.stdout.on("data", filter?.data ?? relay);
   // A final key can race the child's exit.
   child.stdin.on("error", () => child.kill());
   emitKeypressEvents(input);
@@ -156,7 +192,13 @@ export async function runLink(
       child.once("error", () => resolve(127));
       child.once("close", (status) => resolve(status ?? 1));
     });
-    return { code, cancelled: interrupted || code === 130 };
+    filter?.flush();
+    return {
+      code,
+      cancelled: interrupted || code === 130,
+      gitPromptShown,
+      resource: receipt?.resource,
+    };
   } finally {
     clear();
     input.off("keypress", onKey);

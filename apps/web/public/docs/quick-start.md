@@ -9,7 +9,18 @@ Create an app with the interactive wizard, configure its database, and start the
 npx ai-startup my-startup
 ```
 
-Choose a subscription product or an [internal workspace](workspaces.md), then pick integrations. The CLI detects the package manager you used to launch it. Pass `--package-manager pnpm` to choose pnpm explicitly. Review the plan and confirm to write the files. The wizard offers to install dependencies, initialize Git, and [set up Vercel](setup.md).
+Choose a subscription product or an [internal workspace](workspaces.md), then pick integrations. The wizard prefers pnpm when installed. If you launch with `npx` and pnpm is unavailable, it uses npm. Pass `--package-manager npm` to choose npm explicitly. Review the plan and confirm to write the files. The wizard offers to install dependencies, initialize Git, and [set up Vercel](setup.md).
+
+### Choose where to store your code
+
+When the wizard initializes Git, **Keep local for now** is the default. To publish with [GitHub CLI](https://cli.github.com/), choose one of the following options.
+
+- **Create a new GitHub repository** under your account or an organization. Choose a name and visibility. New repositories default to private.
+- **Connect an existing repository** by entering `owner/repo` or a GitHub URL. You need write access to an empty repository. Even a README counts as an existing commit.
+
+Review the destination before approving the first commit and push to `main`. Your `.env.local` stays local. The assistant’s [GitHub integration](connections.md) is a separate choice for each app user.
+
+The wizard skips the GitHub question inside an existing Git repository and with `--yes` or `--no-git`.
 
 ## Preview a project
 

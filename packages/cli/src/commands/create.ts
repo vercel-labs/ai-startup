@@ -1,6 +1,6 @@
 // The `create` flow: ask, resolve, plan, show the plan, write, install, and
 // hand off to the setup walkthrough. Generation is offline and reversible up
-// to the moment the first file is written; nothing here provisions anything.
+// to the moment the first file is written. Publishing requires separate approval.
 
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
@@ -40,6 +40,7 @@ import {
   plan,
 } from "../engine/plan.ts";
 import { resolve as resolveFeatures } from "../engine/resolve.ts";
+import { publishToGitHub } from "../setup/github.ts";
 import { repositoryRoot } from "../setup/link.ts";
 import { cliCommand, formatCommand, run, which } from "../setup/process.ts";
 import {
@@ -70,6 +71,7 @@ import {
 import {
   confirm,
   isInteractive,
+  reviewSetup,
   select,
   setPromptStreams,
   text,
@@ -98,16 +100,12 @@ function toTitle(name: string): string {
     .join(" ");
 }
 
-function detectPackageManager(): PackageManager {
+function fallbackPackageManager(): PackageManager {
   const agent = process.env.npm_config_user_agent ?? "";
-  if (agent.startsWith("pnpm")) return "pnpm";
   if (agent.startsWith("yarn")) return "yarn";
   if (agent.startsWith("bun")) return "bun";
   if (agent.startsWith("npm")) return "npm";
-  for (const candidate of ["pnpm", "bun", "npm"] as const) {
-    if (which(candidate)) return candidate;
-  }
-  return "npm";
+  return which("bun") ? "bun" : "npm";
 }
 
 // Without `packageManager`, Vercel picks a pnpm or yarn major by the project's
@@ -115,6 +113,7 @@ function detectPackageManager(): PackageManager {
 // and bun are chosen by their lockfiles, so only these two are pinned.
 async function packageManagerVersion(
   packageManager: PackageManager,
+  detect = false,
 ): Promise<string | undefined> {
   if (packageManager !== "pnpm" && packageManager !== "yarn") return undefined;
   const invoked = (process.env.npm_config_user_agent ?? "").match(
@@ -125,12 +124,27 @@ async function packageManagerVersion(
   // cannot swap in a different release.
   const result = await run(packageManager, ["--version"], {
     cwd: tmpdir(),
+    // A Corepack shim alone doesn't mean pnpm is installed.
+    env: detect ? { COREPACK_ENABLE_NETWORK: "0" } : undefined,
     timeoutMs: 15_000,
   });
   const version = result.stdout.trim();
   return result.code === 0 && /^\d+\.\d+\.\d+$/.test(version)
     ? version
     : undefined;
+}
+
+async function choosePackageManager(requested?: PackageManager) {
+  // npx sets the npm user agent even when pnpm is available locally.
+  if (!requested && which("pnpm")) {
+    const version = await packageManagerVersion("pnpm", true);
+    if (version) return { packageManager: "pnpm" as const, version };
+  }
+  const packageManager = requested ?? fallbackPackageManager();
+  return {
+    packageManager,
+    version: await packageManagerVersion(packageManager),
+  };
 }
 
 export async function createCommand(args: ParsedArgs): Promise<number> {
@@ -341,9 +355,10 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
   /* ---- connect name ------------------------------------------------------ */
 
   const connectName = connectNameFlag ?? projectName;
-  const packageManager =
-    (packageManagerFlag as PackageManager | undefined) ??
-    detectPackageManager();
+  const { packageManager, version: managerVersion } =
+    await choosePackageManager(
+      packageManagerFlag as PackageManager | undefined,
+    );
 
   /* ---- resolve and plan -------------------------------------------------- */
 
@@ -355,7 +370,7 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
       projectTitle,
       connectName,
       packageManager,
-      packageManagerVersion: await packageManagerVersion(packageManager),
+      packageManagerVersion: managerVersion,
       connections: selectedConnections,
       base: catalog.base,
       featureTemplates: catalog.featureTemplates,
@@ -562,6 +577,7 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
 
   /* ---- git --------------------------------------------------------------- */
 
+  let initialized = false;
   const git = flagBool(args, "git");
   if (git !== false && repositoryRoot(destination)) {
     project.status.push(
@@ -570,9 +586,19 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
         : "Inside a parent Git repository",
     );
     if (git) info("Skipped git init.", "Already in a Git repository.");
+  } else if (
+    (git ?? interactive) &&
+    (process.env.GIT_DIR ||
+      process.env.GIT_WORK_TREE ||
+      process.env.GIT_INDEX_FILE)
+  ) {
+    warn(
+      "Skipped Git initialization because the shell overrides the Git directory, work tree or index.",
+    );
   } else if (git ?? interactive) {
     const init = await run("git", ["init", "-q"], { cwd: destination });
     if (init.code === 0) {
+      initialized = true;
       project.status.push("Git initialized");
       if (!interactive)
         success(
@@ -590,30 +616,49 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     if (!slackPending) project.status.push("Eve items installed");
   }
 
+  const github =
+    interactive && initialized
+      ? await publishToGitHub(
+          destination,
+          generated,
+          items.flatMap((item) => [
+            ...("targets" in item ? item.targets : []),
+            ...(item.id === "channel/slack" ? ["agent/channels/slack.ts"] : []),
+          ]),
+        )
+      : undefined;
+  if (github) project.status.push("Pushed to GitHub");
+
   /* ---- setup walkthrough -------------------------------------------------- */
 
+  const setupFlag = flagBool(args, "setup");
   const wantsSetup =
-    flagBool(args, "setup") ??
-    (interactive
-      ? await confirm({
-          project,
-          message: "Set up Vercel now?",
-          initialValue: true,
-          yesLabel: "Set up",
-          noLabel: "Later",
-        })
-      : false);
+    setupFlag ??
+    (interactive &&
+      (await reviewSetup({ ...project, steps: generated.setup })));
 
   if (wantsSetup) {
     const state = readProjectState(destination);
     if (state) {
       const outcomes = await runWalkthrough({
+        verbose: flagBool(args, "verbose") === true,
         state,
+        github,
+        reviewed: setupFlag === undefined,
         assumeYes: !interactive,
         skipInstall: !wantsInstall,
         dryRun: false,
       });
-      printOutcomes(outcomes, destination);
+      printOutcomes(outcomes, state);
+      if (github) {
+        const status = outcomes.find(
+          (step) => step.id === "vercel-link",
+        )?.deployOnPush;
+        info(
+          `GitHub · https://github.com/${github}`,
+          `Deploy on push · ${status ?? "Unverified"}`,
+        );
+      }
       if (setupIncomplete(outcomes)) {
         outro(
           `${bold(generated.projectTitle)} was created. Setup is incomplete.`,
@@ -626,6 +671,12 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
       }
     }
   }
+
+  if (github && !wantsSetup)
+    info(
+      `GitHub · https://github.com/${github}`,
+      "Deploy on push · Vercel setup deferred",
+    );
 
   /* ---- what next ---------------------------------------------------------- */
 

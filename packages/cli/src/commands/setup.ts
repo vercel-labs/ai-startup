@@ -63,17 +63,14 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
     }
   }
 
-  intro("setup", state.projectName);
+  if (assumeYes || !isInteractive()) intro("setup", state.projectName);
   if (agent && !dryRun)
     log("Agent-led setup. Browser approvals stay with you.");
   else if (!dryRun && assumeYes)
     log("Running setup without prompts. Services may incur charges.");
-  else if (!dryRun)
-    log(
-      "Review each command before running it. You can skip a step and resume later.",
-    );
 
   const outcomes = await runWalkthrough({
+    verbose: flagBool(args, "verbose") === true,
     state,
     agent: agent
       ? {
@@ -87,7 +84,7 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
     assumeYes,
     dryRun,
   });
-  if (!agent) printOutcomes(outcomes, root, dryRun);
+  if (!agent) printOutcomes(outcomes, state, dryRun);
 
   const incomplete = setupIncomplete(outcomes);
   const waiting = outcomes.find((step) => step.status === "waiting");
@@ -126,6 +123,10 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
   if (incomplete) {
     outro("Setup is incomplete.");
     return 1;
+  }
+  if (dryRun && isInteractive() && !assumeYes) {
+    outro("Preview closed. Nothing changed.");
+    return 0;
   }
   if (paused || waiting) {
     outro("Setup paused.");

@@ -35,10 +35,10 @@ npx ai-startup create my-startup --features blog --integrations github --dry-run
 | `--dir <path>` | Set the destination directory |
 | `-n`, `--name <name>` | Set the package name |
 | `--title <title>` | Set the app’s display name |
-| `--package-manager <pm>` | Choose npm, pnpm, yarn, or bun |
+| `--package-manager <pm>` | Choose npm, pnpm, yarn, or bun. Defaults to pnpm when installed |
 | `--connect-name <name>` | Set the name in Vercel Connect IDs |
 | `--no-integrations` | Skip per-user integrations |
-| `--git`, `--no-git` | Initialize or skip a local Git repository |
+| `--git`, `--no-git` | Initialize local Git or skip Git and the GitHub prompt. Publishing requires interactive confirmation |
 | `--setup`, `--no-setup` | Run or skip guided Vercel setup |
 
 Specify a mode in scripts. With `--yes` and no mode, the CLI keeps its original defaults, which leave billing optional. An explicit feature list skips the mode question. Use `--mode subscription` to require Stripe or `--mode internal` to exclude billing and the blog.
