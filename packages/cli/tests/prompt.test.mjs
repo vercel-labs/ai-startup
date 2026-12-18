@@ -26,6 +26,7 @@ const KEYS = {
   space: " ",
   down: "\u001B[B",
   right: "\u001B[C",
+  left: "\u001B[D",
   up: "\u001B[A",
   "ctrl-c": "\u0003",
 };
@@ -540,4 +541,335 @@ test("search preserves earlier selections, skips disabled matches and accepts j,
   );
   assert.deepEqual(value, ["jira", "kernel"]);
   assert.match(drawn, /No matches/);
+});
+
+const setup = {
+  name: "my-startup",
+  steps: [
+    { id: "preflight", title: "Check Vercel CLI" },
+    { id: "vercel-link", title: "Link a Vercel project" },
+    { id: "neon", title: "Provision a Neon database", interactive: true },
+    { id: "stripe-install", title: "Connect Stripe", interactive: true },
+    { id: "env-pull", title: "Pull development environment variables" },
+    { id: "db-push", title: "Apply schema" },
+    { id: "gateway-models", title: "Check AI Gateway model access" },
+    { id: "stripe-catalog:pro", title: "Pro price" },
+    { id: "stripe-webhook:local", title: "Local webhook secret" },
+    { id: "connect:notion", title: "Create Notion connector" },
+    { id: "attach:notion", title: "Attach Notion connector" },
+    { id: "connect:vercel", title: "Create Vercel connector" },
+    { id: "attach:vercel", title: "Attach Vercel connector" },
+    { id: "env-upload", title: "Store deployment secrets" },
+    { id: "deploy", title: "Deploy to Vercel" },
+  ],
+};
+
+test("setup groups the selected services and keeps the decision when viewing details", async () => {
+  const { reviewSetup } = await import("../src/tui/prompt.ts");
+  const { value, drawn } = await drive(
+    () => reviewSetup(setup),
+    ["right", "d", "D", "enter"],
+    80,
+    30,
+  );
+  const [summary, , details, collapsed] = frames(drawn).map((rows) =>
+    rows.join("\n"),
+  );
+  assert.equal(value, false);
+  assert.match(summary, /Vercel project +my-startup/);
+  assert.match(summary, /Marketplace +Neon, Stripe/);
+  assert.match(summary, /Integrations +Notion, Vercel/);
+  assert.match(summary, /Browser approval · Neon, Stripe/);
+  assert.match(summary, /charges[\s\S]*Production/);
+  assert.match(summary, /Continue +Set up later/);
+  assert.doesNotMatch(summary, /Attach Notion|Local webhook|Pro price/);
+  for (const step of setup.steps)
+    assert.ok(details.includes(step.title), step.title);
+  assert.doesNotMatch(collapsed, /Attach Notion|Local webhook|Pro price/);
+  const minimal = await drive(
+    () => reviewSetup({ ...setup, steps: setup.steps.slice(0, 3) }),
+    ["enter"],
+  );
+  assert.doesNotMatch(minimal.drawn, /Payments|Integrations|Stripe|Production/);
+});
+
+const neonAction = {
+  message: "Run this step?",
+  canSkip: true,
+  step: {
+    title: "Provision a Neon Postgres database",
+    browser: true,
+    detail:
+      "1. Choose a plan and accept the terms in Vercel Marketplace.\n2. Enable Development so your app can connect locally.",
+    command:
+      "vercel install neon --name my-startup --no-env-pull --scope team_123456789012345678901234",
+  },
+  progress: {
+    active: "neon",
+    review: setup,
+    outcomes: [
+      { id: "preflight", status: "done" },
+      { id: "vercel-link", status: "already" },
+    ],
+  },
+};
+
+test("step decisions group the instructions, browser approval and command within the terminal", async () => {
+  const { value, drawn } = await drive(
+    () => stepAction(neonAction),
+    ["right", "enter"],
+  );
+  assert.equal(value, "skip");
+  const [wide] = frames(drawn);
+  const text = wide.join("\n");
+  assert.match(text, /1 of 6 complete/);
+  assert.match(text, /Provision a Neon Postgres database +Browser approval/);
+  assert.match(
+    text,
+    /Command\n +[│|] vercel install neon --name my-startup --no-env-pull\n +[│|] +--scope team_1234/,
+  );
+  assert.match(text, /Run this step\?[\s\S]*Run +Skip +Stop here/);
+  assert.ok(wide.length < 24);
+  const small = await drive(
+    () => stepAction(neonAction),
+    [...Array(12).fill("down"), "right", "right", "enter"],
+    40,
+    16,
+  );
+  assert.equal(small.value, "quit");
+  for (const rows of frames(small.drawn)) {
+    assert.ok(rows.length < 16);
+    assert.ok(rows.every((line) => width(line) <= 40));
+    assert.match(rows.join("\n"), /Run this step\?/);
+  }
+  assert.match(frames(small.drawn).at(-1).join("\n"), /team_1234/);
+});
+
+test("groups with later actions, skipped steps or a failure never show as complete", async () => {
+  const { setupProgressRows } = await import("../src/tui/setup.ts");
+  const outcomes = [
+    ...neonAction.progress.outcomes,
+    { id: "stripe-install", status: "done" },
+    { id: "neon", status: "already" },
+    { id: "env-pull", status: "done" },
+    { id: "db-push", status: "failed" },
+    { id: "gateway-models", status: "skipped" },
+    { id: "stripe-catalog:pro", status: "done" },
+    { id: "connect:notion", status: "already" },
+  ];
+  const rows = setupProgressRows({ review: setup, outcomes }, 70, 24)
+    .map(stripAnsi)
+    .join("\n");
+  assert.match(rows, /2 of 6 complete/);
+  assert.match(rows, /Database +Needs attention/);
+  assert.match(rows, /Payments +Stripe prices and webhooks · In progress/);
+  assert.match(rows, /AI models +Skipped/);
+  assert.match(rows, /Integrations +Notion, Vercel · In progress/);
+});
+
+test("D reveals grouped commands, keeps the action selected and fits a narrow terminal", async () => {
+  const action = {
+    message: "Run this step?",
+    canSkip: true,
+    step: {
+      title: "Set up Stripe webhooks",
+      detail: "Register the production endpoint and save both signing secrets.",
+      aside: "Live Stripe account. This setup uses real subscription events.",
+      facts: [
+        ["Local", ".env.local"],
+        ["Hosted", "Vercel · Preview and Production"],
+        ["Endpoint", "/api/billing/webhook"],
+      ],
+      collapseCommands: true,
+      command: [
+        "stripe listen --print-secret",
+        "stripe webhook_endpoints create --url https://example.com/api/billing/webhook --enabled-events invoice.paid",
+        "vercel env add STRIPE_WEBHOOK_SECRET --environment production --sensitive",
+      ],
+      extra:
+        "Run stripe listen --forward-to localhost:3000/api/billing/webhook alongside your dev server.",
+    },
+    progress: { ...neonAction.progress, active: "stripe-webhook" },
+  };
+  const { value, drawn } = await drive(
+    () => stepAction(action),
+    ["right", "d", "D", "enter"],
+    80,
+    35,
+  );
+  assert.equal(value, "skip");
+  const [summary, , expanded, collapsed] = frames(drawn).map((rows) =>
+    rows.join("\n"),
+  );
+  assert.match(
+    summary,
+    /Live Stripe account[\s\S]*Hosted +Vercel[\s\S]*D commands/,
+  );
+  assert.doesNotMatch(summary, /--print-secret|--enabled-events/);
+  assert.match(
+    expanded,
+    /stripe listen --print-secret[\s\S]*--enabled-events invoice.paid[\s\S]*vercel env add[\s\S]*--forward-to[\s\S]*D summary/,
+  );
+  assert.doesNotMatch(collapsed, /--print-secret|--enabled-events/);
+  const narrow = await drive(
+    () => stepAction(action),
+    ["D", "down", "d", "right", "enter"],
+    40,
+    16,
+  );
+  assert.equal(narrow.value, "skip");
+  for (const frame of frames(narrow.drawn)) {
+    assert.ok(frame.length < 16, frame.join("\n"));
+    assert.ok(
+      frame.every((line) => width(line) <= 40),
+      frame.join("\n"),
+    );
+    assert.match(frame.join("\n"), /Run this step\?/);
+  }
+});
+
+test("deployment uses the linked project, keeps the Production warning, and asks before proceeding", async () => {
+  const action = {
+    message: "Run this step?",
+    canSkip: true,
+    progress: { review: setup, active: "deploy", outcomes: [] },
+    step: {
+      title: "Deploy to Vercel",
+      deployProject: "demo-abcd",
+      detail:
+        "The first deploy may go to Production.\nLater deploys create previews.",
+      command: "vercel deploy --scope team_demo",
+      collapseCommands: true,
+    },
+  };
+  const wide = await drive(
+    () => stepAction(action),
+    ["right", "D", "d", "enter"],
+  );
+  assert.equal(wide.value, "skip");
+  const [summary, , detail] = frames(wide.drawn).map((rows) => rows.join("\n"));
+  assert.match(
+    summary,
+    /◢◣ +Deploy to Vercel[\s\S]*demo-abcd[\s\S]*Production/,
+  );
+  assert.match(summary, /▌ Deploy +Skip +Stop here[\s\S]*D command/);
+  assert.doesNotMatch(summary, /vercel deploy|Run this step|of \d+ complete/);
+  assert.match(detail, /vercel deploy --scope team_demo/);
+  const small = await drive(() => stepAction(action), ["enter"], 40, 16);
+  assert.equal(small.value, "run");
+  const [first] = frames(small.drawn);
+  assert.match(first.join("\n"), /▲ Deploy to Vercel[\s\S]*Production/);
+  assert.ok(first.length < 16 && first.every((line) => width(line) <= 40));
+});
+
+test("setup preview supports back, command details, scroll and exit without approving anything", async () => {
+  const { previewSetup } = await import("../src/tui/prompt.ts");
+  const steps = [
+    { id: "neon", ...neonAction.step },
+    {
+      id: "stripe-catalog",
+      title: "Stripe prices",
+      facts: [
+        ["Pro", "$4.99 / month"],
+        ["Team", "$19.99 / month"],
+      ],
+      command: Array.from(
+        { length: 12 },
+        (_, i) => `stripe prices list --lookup-keys plan_${i}`,
+      ),
+    },
+    {
+      id: "gateway-models",
+      title: "AI Gateway",
+      facts: [
+        ["Primary", "example-model"],
+        ...Array.from({ length: 4 }, (_, i) => ["Fallback", `model-${i}`]),
+      ],
+    },
+  ];
+  const { drawn } = await drive(
+    () => previewSetup("demo", steps),
+    ["right", "d", "down", "left", "enter", "right", "\u001b"],
+    80,
+    20,
+  );
+  const views = frames(drawn).map((rows) => rows.join("\n"));
+  const [neon, prices, commands, scrolled, back, again, gateway] = views;
+  assert.equal(neon.split("\n").length, gateway.split("\n").length);
+  assert.equal(prices.split("\n").length, gateway.split("\n").length);
+  assert.match(
+    neon,
+    /▲ demo +\/ +Dry run[\s\S]*1 \/ 3[\s\S]*❯ Marketplace +Provision a Neon Postgres database[\s\S]*Browser approval/,
+  );
+  assert.doesNotMatch(neon, /[╭╮╰╯]/);
+  assert.match(prices, /❯ Payments/);
+  assert.match(prices, /2 \/ 3[\s\S]*Pro +\$4.99[\s\S]*Team +\$19.99/);
+  assert.doesNotMatch(prices, /stripe prices list|Neon/);
+  assert.match(commands, /stripe prices list[\s\S]*D summary/);
+  assert.match(commands, /↑↓ 1–/);
+  assert.match(scrolled, /↑↓ 2–/);
+  assert.doesNotMatch(commands, /❯ Payments/);
+  assert.equal(back, neon);
+  assert.equal(again, prices);
+  assert.match(gateway, /3 \/ 3[\s\S]*Finish ↵/);
+  assert.match(gateway, /Fallback +model-3/);
+  assert.doesNotMatch(gateway, /D commands/);
+  assert.doesNotMatch(drawn, /Run this step|Stop here|vercel install|Skip/);
+  const small = await drive(
+    () => previewSetup("demo", steps),
+    ["enter", "D", ...Array(25).fill("down"), "q"],
+    40,
+    16,
+  );
+  for (const rows of frames(small.drawn)) {
+    assert.ok(rows.length < 16, rows.join("\n"));
+    assert.ok(
+      rows.every((line) => width(line) <= 40),
+      rows.join("\n"),
+    );
+    assert.match(rows.join("\n"), /Esc exit/);
+  }
+  assert.match(frames(small.drawn).at(-1).join("\n"), /plan_11/);
+  const narrow = await drive(
+    () => previewSetup("demo", steps),
+    ["right", "right", "q"],
+    40,
+    24,
+  );
+  const heights = frames(narrow.drawn).map((rows) => rows.length);
+  assert.equal(new Set(heights).size, 1);
+});
+
+test("preview reflows the section list without losing the current step or the project", async () => {
+  const { previewSetup } = await import("../src/tui/prompt.ts");
+  const steps = [
+    { id: "neon", title: "Set up Neon Postgres" },
+    {
+      id: "env-upload",
+      title: "Store deployment secrets",
+      facts: [
+        ["Project", "my-startup-mx4h"],
+        ["Save to", "Production"],
+      ],
+    },
+    { id: "deploy", title: "Deploy to Vercel" },
+  ];
+  const { drawn } = await drive(
+    () => previewSetup("my-startup-mx4h", steps),
+    ["right", 40, 80, "q"],
+  );
+  const [, wide, narrow, restored] = frames(drawn).map((rows) =>
+    rows.join("\n"),
+  );
+  assert.equal(wide, restored);
+  assert.match(wide, /❯ Deployment/);
+  assert.doesNotMatch(narrow, /❯ Deployment|Neon|Database/);
+  for (const frame of [wide, narrow]) {
+    assert.match(
+      frame,
+      /2 \/ 3[\s\S]*Store deployment secrets[\s\S]*Production/,
+    );
+    assert.equal(frame.match(/my-startup-mx4h/g)?.length, 1);
+  }
+  assert.ok(narrow.split("\n").every((line) => width(line) <= 40));
 });

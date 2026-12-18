@@ -4,7 +4,7 @@
 // the package manager are faked, on PATH.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -192,15 +192,16 @@ function fakeBin(scripts) {
   return directory;
 }
 
-function terminalCli(cwd, binPath, items = []) {
+function terminalCli(cwd, binPath, items = [], env = {}) {
   // Drive the bundled CLI with one answer per prompt and no live registry.
   writeFileSync(
     join(cwd, "terminal.mjs"),
     `
     import { PassThrough } from "node:stream";
     const input = new PassThrough();
-    const answers = [...process.env.ANSWERS];
+    const answers = JSON.parse(process.env.ANSWERS);
     input.isTTY = process.stdout.isTTY = true;
+    if (process.env.TEST_VERCEL_TERMINAL) process.stderr.isTTY = true;
     input.setRawMode = enabled => {
       if (enabled) setImmediate(() => input.write(answers.shift() ?? "\\u0003"));
     };
@@ -212,9 +213,10 @@ function terminalCli(cwd, binPath, items = []) {
     cli(args, {
       cwd,
       env: {
-        ANSWERS: answers,
+        ...env,
+        ANSWERS: JSON.stringify([...answers]),
         NODE_OPTIONS: "--import=./terminal.mjs",
-        PATH: `${binPath}:${process.env.PATH}`,
+        PATH: `${binPath}:${env.PATH ?? process.env.PATH}`,
       },
     });
 }
@@ -274,6 +276,59 @@ test("--package-manager outside pnpm, npm, yarn, bun is refused", () => {
   });
   assert.equal(result.status, 2, result.output);
   assert.match(result.output, /--package-manager must be one of pnpm, npm/);
+});
+
+test("npx prefers installed pnpm for creation and honors --package-manager", {
+  skip: process.platform === "win32",
+}, () => {
+  const cwd = workspace();
+  const calls = join(cwd, "calls");
+  const env = {
+    npm_config_user_agent: "npm/11.0.0 node/v24.0.0",
+    PATH: fakeBin({
+      pnpm: `echo "pnpm $*" >> "${calls}"
+case "$1" in
+  --version) echo 11.5.2 ;;
+  install) exit 0 ;;
+  *) exit 1 ;;
+esac`,
+      npm: `echo "npm $*" >> "${calls}"`,
+    }),
+  };
+  const create = (name, ...flags) => {
+    const result = cli([name, "--yes", "--no-git", "--no-setup", ...flags], {
+      cwd,
+      env,
+    });
+    assert.equal(result.status, 0, result.output);
+    const read = (file) =>
+      JSON.parse(readFileSync(join(cwd, name, file), "utf8"));
+    return { state: read(".ai-startup.json"), manifest: read("package.json") };
+  };
+  const auto = create("auto");
+  assert.equal(auto.state.packageManager, "pnpm");
+  assert.equal(auto.manifest.packageManager, "pnpm@11.5.2");
+  assert.ok(existsSync(join(cwd, "auto", "pnpm-workspace.yaml")));
+  const explicit = create("explicit", "--package-manager", "npm");
+  assert.equal(explicit.state.packageManager, "npm");
+  assert.equal(explicit.manifest.packageManager, undefined);
+  assert.equal(
+    readFileSync(calls, "utf8"),
+    "pnpm --version\npnpm install\nnpm install\n",
+  );
+});
+
+test("npx falls back to npm when pnpm is missing or unusable", {
+  skip: process.platform === "win32",
+}, () => {
+  for (const PATH of [workspace(), fakeBin({ pnpm: "exit 1" })]) {
+    const result = cli(["demo", "--json", "--summary"], {
+      cwd: workspace(),
+      env: { PATH, npm_config_user_agent: "npm/11.0.0 node/v24.0.0" },
+    });
+    assert.equal(result.status, 0, result.output);
+    assert.equal(JSON.parse(result.stdout).packageManager, "npm");
+  }
 });
 
 test("--connect-name gets the same check as the prompt", () => {
@@ -410,7 +465,7 @@ test("Vercel link defaults to Yes only for deploying on push and lets arrows ove
     !existsSync("/usr/bin/script"),
   timeout: 10000,
 }, async () => {
-  const { runLink } = await import("../src/setup/link.ts");
+  const { runVercelInteractive } = await import("../src/setup/link.ts");
   const cwd = workspace();
   const bin = fakeBin({
     vercel: `test -t 0 && test -t 1 || exit 1
@@ -459,11 +514,17 @@ printf '%s/%s/%s/%s/%s' "$name" "$connect" "$declined" "$other" "$next" > answer
   process.env.PATH = `${bin}:${previous.PATH}`;
   process.env.TERM = "xterm";
   try {
-    const result = await runLink(cwd, ["link", "--project", "demo"], true, {
-      input,
-      output,
-    });
+    const result = await runVercelInteractive(
+      cwd,
+      ["link", "--project", "demo"],
+      true,
+      {
+        input,
+        output,
+      },
+    );
     assert.equal(result.code, 0, drawn);
+    assert.equal(result.gitPromptShown, true);
     assert.deepEqual(choices, ["Yes", "Yes", "No", "No", "Yes"]);
     assert.equal(drawn.split("\u001B[6D(Y/n) ").length - 1, 2);
     // Only the first confirmation needs an explicit y. Empty lines take
@@ -976,7 +1037,7 @@ test("setup animates slow Vercel and Marketplace checks and clears before prompt
   *) exit 1;;
 esac`,
   });
-  const result = terminalCli(cwd, path)("\r\r", "setup", "demo");
+  const result = terminalCli(cwd, path)("\r\r\r", "setup", "demo");
   assert.equal(result.status, 1, result.output);
   const labels = [
     "Verifying Vercel project and team",
@@ -1049,7 +1110,13 @@ esac`,
     });
     return { ...result, report: JSON.parse(result.stdout) };
   };
-  return { target, cwd, execute, calls: () => readFileSync(calls, "utf8") };
+  return {
+    target,
+    cwd,
+    directory,
+    execute,
+    calls: () => readFileSync(calls, "utf8"),
+  };
 }
 
 test("failure and unrecognized output on env ls never trigger an install or a write", () => {
@@ -1657,9 +1724,9 @@ esac
   ]);
   const state = () =>
     JSON.parse(readFileSync(join(app, ".ai-startup.json"), "utf8"));
-  // Create, set up Slack, accept the default to leave pending, defer Vercel.
+  // Create, set up Slack, leave pending, keep local, defer Vercel.
   const result = run(
-    "yy\rn",
+    "yy\r\rn",
     "create",
     "demo",
     "--features",
@@ -1678,7 +1745,7 @@ esac
     result.output.includes(`add --dir ${realpathSync(app)} channel/slack`),
     result.output,
   );
-  assert.match(result.output, /Set up Vercel now/);
+  assert.match(result.output, /Set up later/);
   assert.match(result.output, /Slack setup is pending/);
   assert.deepEqual(state().pendingEve, ["channel/slack"]);
   assert.equal(state().eve, undefined);
@@ -2022,4 +2089,727 @@ test("compact subscription plans match the walkthrough, with and without deploym
       features.includes("deploy"),
     );
   }
+});
+
+// Fake GitHub, but exercise real Git commits, pushes and upstream tracking.
+// Git can only use local files, even if URL rewriting breaks.
+function githubFixture({
+  empty = true,
+  permission = "WRITE",
+  signedIn = true,
+  failPush = false,
+  destination = "team/demo",
+} = {}) {
+  const cwd = realpathSync(workspace());
+  const remote = join(cwd, "remote.git");
+  const calls = join(cwd, "gh-calls");
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(cwd, "test.gitconfig"),
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.org",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.org",
+  };
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, env, encoding: "utf8" }).trim();
+  if (!failPush) git("init", "--quiet", "--bare", remote);
+  git(
+    "config",
+    "--file",
+    env.GIT_CONFIG_GLOBAL,
+    `url.file://${remote}.insteadOf`,
+    `https://github.com/${destination}.git`,
+  );
+  const binPath = fakeBin({
+    npm: `touch package-lock.json unrelated.txt .env.other
+mkdir -p .vercel
+touch .vercel/private.json`,
+    gh: `echo "$@" >> "${calls}"
+case "$1 $2" in
+  "api user") ${signedIn ? "echo person" : "exit 1"} ;;
+  "api user/orgs") echo team ;;
+  "repo create") exit 0 ;;
+  "repo view") echo '{"nameWithOwner":"team/demo","isEmpty":${empty},"visibility":"PUBLIC","isArchived":false,"viewerPermission":"${permission}"}' ;;
+  "config get") echo https ;;
+  *) exit 1 ;;
+esac`,
+    vercel: "exit 1",
+  });
+  const run = terminalCli(cwd, binPath, [], env);
+  const args = [
+    "create",
+    "demo",
+    "--features",
+    "none",
+    "--no-integrations",
+    "--package-manager",
+    "npm",
+    "--no-setup",
+  ];
+  return {
+    git,
+    remote,
+    cwd,
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8") : ""),
+    create: (keys, ...extra) => run(keys, ...args, ...extra),
+  };
+}
+
+const githubTest = { skip: process.platform === "win32" };
+const teamRepo = ["y", "j\r", "j\r", "\r", "\r"];
+const existingRepo = ["y", "k\r", "https://github.com/team/demo.git\r"];
+
+test(
+  "create publishes a private organization repo only after confirmation",
+  githubTest,
+  () => {
+    const f = githubFixture();
+    const result = f.create([...teamRepo, "y"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(
+      result.output,
+      /Installing dependencies[\s\S]*Where should we store your code/,
+    );
+    assert.match(result.output, /Pushed main to GitHub/);
+    assert.match(result.output, /Deploy on push · Vercel setup deferred/);
+    assert.match(f.calls(), /repo create team\/demo --private/);
+    const files = f
+      .git("--git-dir", f.remote, "ls-tree", "-r", "--name-only", "main")
+      .split("\n");
+    for (const name of [
+      "package.json",
+      ".env.example",
+      ".gitignore",
+      ".ai-startup.json",
+      "package-lock.json",
+      "app/layout.tsx",
+    ])
+      assert.ok(files.includes(name), name);
+    for (const name of [
+      ".env.local",
+      ".env.other",
+      "unrelated.txt",
+      ".vercel/private.json",
+    ])
+      assert.ok(!files.includes(name), name);
+    assert.equal(
+      f.git("-C", "demo", "rev-parse", "--abbrev-ref", "@{upstream}"),
+      "origin/main",
+    );
+  },
+);
+
+test(
+  "create accepts an existing empty repository and discloses its visibility",
+  githubTest,
+  () => {
+    const f = githubFixture();
+    const result = f.create([...existingRepo, "y"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /team\/demo · public/);
+    assert.match(result.output, /Pushed main to GitHub/);
+    assert.doesNotMatch(f.calls(), /repo create/);
+  },
+);
+
+test(
+  "create refuses repositories with commits or without write access",
+  githubTest,
+  () => {
+    for (const options of [{ empty: false }, { permission: "READ" }]) {
+      const f = githubFixture(options);
+      const result = f.create(existingRepo);
+      assert.equal(result.status, 0, result.output);
+      assert.match(result.output, /Keeping your code local/);
+      assert.equal(f.git("-C", "demo", "remote"), "");
+      assert.equal(f.git("-C", "demo", "ls-files"), "");
+    }
+  },
+);
+
+test(
+  "local, unattended, nested and --no-git creates never call GitHub",
+  githubTest,
+  () => {
+    for (const mode of ["local", "--yes", "--no-git", "nested", "--dry-run"]) {
+      const f = githubFixture();
+      if (mode === "nested") f.git("init", "-q");
+      const result = f.create(
+        ["y", "\r"],
+        ...(mode.startsWith("--") ? [mode] : []),
+      );
+      assert.equal(result.status, 0, result.output);
+      assert.equal(f.calls(), "");
+      if (mode === "local") assert.match(result.output, /Keep local for now/);
+      else assert.doesNotMatch(result.output, /Where should we store/);
+    }
+  },
+);
+
+test(
+  "declining or cancelling the first push leaves Git untouched",
+  githubTest,
+  () => {
+    for (const key of ["\r", "\u0003"]) {
+      const f = githubFixture();
+      const result = f.create([...teamRepo, key]);
+      assert.equal(result.status, key === "\r" ? 0 : 130, result.output);
+      assert.doesNotMatch(f.calls(), /repo create/);
+      assert.equal(f.git("-C", "demo", "remote"), "");
+      assert.equal(f.git("-C", "demo", "ls-files"), "");
+    }
+  },
+);
+
+test(
+  "GitHub login can be skipped and a failed push preserves the commit",
+  githubTest,
+  () => {
+    const loggedOut = githubFixture({ signedIn: false });
+    const local = loggedOut.create(["y", "j\r", "n"]);
+    assert.equal(local.status, 0, local.output);
+    assert.doesNotMatch(loggedOut.calls(), /auth login|repo create/);
+    const failed = githubFixture({ failPush: true });
+    const result = failed.create([...teamRepo, "y"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /commit is saved locally/);
+    assert.doesNotMatch(result.output, /Pushed main to GitHub/);
+    assert.equal(
+      failed.git("-C", "demo", "log", "-1", "--format=%s"),
+      "Initial commit",
+    );
+  },
+);
+
+test("repository input accepts GitHub URLs and rejects malformed destinations", async () => {
+  const { repositoryName } = await import("../src/setup/github.ts");
+  for (const name of [
+    "team/demo",
+    "https://github.com/team/demo/",
+    "git@github.com:team/demo.git",
+  ])
+    assert.equal(repositoryName(name), "team/demo");
+  for (const name of [
+    "--flag/demo",
+    "https://other.example/team/demo",
+    "team/..",
+    "team/demo/tree/main",
+    "https://github.com/team/demo?ref=main",
+  ])
+    assert.equal(repositoryName(name), undefined);
+});
+
+test(
+  "deploy on push checks the project, account and repository, and respects a previous choice",
+  githubTest,
+  async () => {
+    const { connectGitHubDeployments } = await import("../src/setup/github.ts");
+    const { setPromptStreams } = await import("../src/tui/prompt.ts");
+    const cwd = workspace();
+    const binPath = fakeBin({
+      vercel: `echo "$@" >> calls
+case "$1 $2" in
+  "api /v9/projects/prj_demo") cat project ;;
+  "git connect") cp connected project ;;
+  *) exit 1 ;;
+esac`,
+    });
+    const link = { projectId: "prj_demo", orgId: "team_demo" };
+    const project = { id: link.projectId, accountId: link.orgId };
+    const github = { type: "github", org: "Team", repo: "Demo" };
+    const check = (data, canOffer = true) => {
+      writeFileSync(join(cwd, "project"), JSON.stringify(data));
+      return connectGitHubDeployments(cwd, link, "team/demo", canOffer);
+    };
+    const originalPath = process.env.PATH;
+    process.env.PATH = `${binPath}:${originalPath}`;
+    const input = new PassThrough();
+    const output = new PassThrough();
+    input.isTTY = output.isTTY = true;
+    const answers = ["n", "y"];
+    input.setRawMode = (enabled) => {
+      if (enabled) setImmediate(() => input.write(answers.shift() ?? "\u0003"));
+    };
+    const restore = setPromptStreams({ input, output });
+    try {
+      const connected = { ...project, link: github };
+      writeFileSync(join(cwd, "connected"), JSON.stringify(connected));
+      assert.equal(await check(connected), "Connected");
+      assert.equal(
+        await check({ ...connected, accountId: "other" }),
+        "Unverified",
+      );
+      assert.equal(await check({ ...connected, id: "other" }), "Unverified");
+      assert.equal(
+        await check({ ...project, link: { ...github, repo: "other" } }),
+        "Different repository connected",
+      );
+      assert.equal(await check(project, false), "Not connected");
+      assert.deepEqual(answers, ["n", "y"]);
+      assert.equal(await check(project), "Not connected");
+      assert.equal(await check(project), "Connected");
+      const calls = readFileSync(join(cwd, "calls"), "utf8").split("\n");
+      assert.deepEqual(
+        calls.filter((call) => call.startsWith("git connect")),
+        [
+          "git connect https://github.com/team/demo.git --project prj_demo --scope team_demo --yes",
+        ],
+      );
+    } finally {
+      setPromptStreams(restore);
+      process.env.PATH = originalPath;
+    }
+  },
+);
+
+test(
+  "a personal repository can use a custom name and explicit public visibility",
+  githubTest,
+  () => {
+    const f = githubFixture({ destination: "person/custom-app" });
+    const result = f.create(["y", "j\r", "\r", "custom-app\r", "j\r", "y"]);
+    assert.equal(result.status, 0, result.output);
+    assert.match(f.calls(), /repo create person\/custom-app --public/);
+    assert.match(
+      result.output,
+      /GitHub · https:\/\/github.com\/person\/custom-app/,
+    );
+  },
+);
+
+test("a hook staging an unrelated file prevents publishing", githubTest, () => {
+  const f = githubFixture();
+  const hooks = join(f.cwd, "hooks");
+  mkdirSync(hooks);
+  writeFileSync(
+    join(hooks, "pre-commit"),
+    "#!/bin/sh\ngit add unrelated.txt\n",
+    { mode: 0o755 },
+  );
+  f.git(
+    "config",
+    "--file",
+    join(f.cwd, "test.gitconfig"),
+    "core.hooksPath",
+    hooks,
+  );
+  const result = f.create([...teamRepo, "y"]);
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Nothing was pushed/);
+  assert.doesNotMatch(f.calls(), /repo create/);
+  assert.equal(f.git("-C", "demo", "remote"), "");
+});
+
+test(
+  "missing gh explains how to install it and continues locally",
+  githubTest,
+  () => {
+    const cwd = workspace();
+    const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const path = fakeBin({ git: `exec "${git}" "$@"` });
+    // Keep the host's GitHub CLI entirely off the child process's search path.
+    const run = terminalCli(cwd, path, [], { PATH: path });
+    const result = run(
+      ["y", "j\r"],
+      "create",
+      "demo",
+      "--features",
+      "none",
+      "--no-integrations",
+      "--package-manager",
+      "npm",
+      "--no-install",
+      "--no-setup",
+    );
+    assert.equal(result.status, 0, result.output);
+    assert.match(result.output, /GitHub CLI is missing/);
+    assert.match(result.output, /Demo is ready/);
+  },
+);
+
+test("setup can be deferred before touching Vercel or writing progress", {
+  skip: process.platform === "win32",
+}, () => {
+  const cwd = workspace();
+  const target = generate(join(cwd, "demo"), [
+    "--features",
+    "billing,deploy",
+    "--integrations",
+    "notion,vercel",
+  ]);
+  const path = fakeBin({ vercel: "touch called; exit 1" });
+  const result = terminalCli(cwd, path)(["ddn"], "setup", "demo");
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Set up later/);
+  assert.match(result.output, /Local webhook secret/);
+  assert.match(result.output, /Resume setup/);
+  assert.doesNotMatch(result.output, /Setup plan|Run this step/);
+  assert.ok(!existsSync(join(target, "called")));
+  assert.ok(!existsSync(join(target, ".vercel")));
+});
+
+test("Marketplace output keeps approval prompts and warnings, then compacts a split receipt", async () => {
+  const { marketplaceOutput } = await import("../src/setup/marketplace.ts");
+  const dashboard =
+    "https://vercel.com/d/dashboard/integrations/neon/abc/resources/store_example";
+  let shown = "";
+  const receipt = marketplaceOutput((data) => {
+    shown += data;
+  });
+  receipt.data(
+    "Installing Neon by Neon under demo-team\r\nVisit https://vercel.com/approve\r\nContinue? (y/N) ",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.match(
+    shown,
+    /Visit https:\/\/vercel.com\/approve[\s\S]*Continue\? \(y\/N\)/,
+  );
+  receipt.data("\r\n> \x1b[32mSuccess! Neon successfully provis");
+  receipt.data(
+    "ioned: my-startup\x1b[0m\r\n>    Guide: Run `vercel integration guide neon` for getting started guides and code snippets\r\n",
+  );
+  receipt.data(
+    `>    Dashboard: ${dashboard}\r\n> my-startup successfully connected to my-startup-mx4h\r\nWarning: check plan\r\n`,
+  );
+  receipt.data("Error: approval failed");
+  receipt.flush();
+  assert.doesNotMatch(
+    shown,
+    /Installing Neon by|successfully|Guide:|Dashboard:|store_example/,
+  );
+  assert.match(shown, /Warning: check plan[\s\S]*Error: approval failed/);
+  assert.deepEqual(receipt.resource, {
+    name: "my-startup",
+    project: "my-startup-mx4h",
+    dashboard,
+  });
+});
+
+test("interactive Neon install shows one verified result with a dashboard link", {
+  skip:
+    !["darwin", "linux"].includes(process.platform) ||
+    !existsSync("/usr/bin/script"),
+}, () => {
+  const cwd = workspace();
+  const target = generate(join(cwd, "demo"), [
+    "--features",
+    "none",
+    "--no-integrations",
+  ]);
+  fakeDependencies(target);
+  mkdirSync(join(target, ".vercel"));
+  writeFileSync(
+    join(target, ".vercel", "project.json"),
+    JSON.stringify({
+      projectId: "prj_demo",
+      orgId: "team_demo",
+      projectName: "demo-abcd",
+    }),
+  );
+  const path = fakeBin({
+    vercel: `case "$1 $2" in
+      "whoami "*) echo tester;;
+      "env ls")
+        if test -f ready; then echo '{"envs":[{"key":"DATABASE_URL"}]}'
+        else echo '{"envs":[]}'; fi;;
+      "install neon")
+        test -t 0 && test -t 1 || exit 1
+        echo 'Installing Neon by Neon under my-team'
+        echo '> Success! Neon successfully provisioned: demo'
+        echo '>    Dashboard: https://vercel.com/d/dashboard/integrations/neon/abc/resources/store_demo'
+        echo '> demo successfully connected to demo-abcd'
+        touch ready;;
+      ${linkedCommands}
+      *) exit 1;;
+    esac`,
+  });
+  const run = terminalCli(cwd, path, [], {
+    TEST_VERCEL_TERMINAL: "1",
+    TERM: "xterm",
+  });
+  const result = run(["\r", "\r", "", "jj\r"], "setup", "demo");
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /Setup paused/);
+  assert.equal(
+    result.output.match(/Neon connected/g)?.length,
+    1,
+    result.output,
+  );
+  assert.match(
+    result.output,
+    /Database +demo[\s\S]*Project +demo-abcd · Development/,
+  );
+  assert.match(result.output, /store_demo.*Open dashboard/);
+  assert.doesNotMatch(
+    stripVTControlCharacters(result.output),
+    /successfully connected|successfully provisioned|store_demo/,
+  );
+});
+
+test("initial schema output summarizes only known additions and preserves prompts", async () => {
+  const { schemaOutput } = await import("../src/setup/schema-output.ts");
+  let shown = "";
+  const filter = schemaOutput((data) => {
+    shown += data;
+  });
+  const sql = [
+    "Reading config file '/app/drizzle.config.ts'",
+    " Warning  You are about to execute current statements:",
+    'CREATE TABLE "account" (',
+    '  "id" text PRIMARY KEY NOT NULL',
+    ");",
+    'CREATE INDEX "account_idx" ON "account" USING btree ("id");',
+    'ALTER TABLE "account" ADD CONSTRAINT "user_id_fk" FOREIGN KEY ("id") REFERENCES "user"("id");',
+    "[✓] Changes applied",
+    "",
+  ].join("\r\n");
+  filter.data(sql.slice(0, 98));
+  filter.data(sql.slice(98));
+  filter.flush();
+  assert.match(shown, /1 table · 1 index · 1 foreign key/);
+  assert.doesNotMatch(shown, /CREATE|ALTER|config|Changes applied/);
+  shown = "";
+  const warning =
+    '(node:123) Warning: SECURITY WARNING: certificate error\nDROP TABLE "account";\nError: failed\n';
+  filter.data(warning);
+  filter.flush();
+  assert.equal(shown, warning);
+  const prompt = "\u001b[31mData loss. Do you want to continue?\u001b[0m";
+  filter.data(prompt);
+  assert.equal(shown, warning + prompt);
+});
+
+function assertBillingPlans(output) {
+  assert.match(output, /Free is built in\./);
+  assert.match(output, /Free +\$0\/mo +· 50K tokens/);
+  assert.match(output, /Pro +\$4\.99\/mo +· 500K tokens/);
+  assert.match(output, /Team +\$19\.99\/mo +· 3M tokens/);
+}
+
+test("interactive billing shows prices and webhook destinations before any Stripe writes", {
+  skip:
+    !["darwin", "linux"].includes(process.platform) ||
+    !existsSync("/usr/bin/script"),
+}, () => {
+  for (const deploy of [true, false]) {
+    const f = recoveryFixture({
+      deploy,
+      commands: `"env ls") echo '{"envs":[{"key":"DATABASE_URL"},{"key":"STRIPE_SECRET_KEY"}]}';;`,
+      probe:
+        'import {existsSync} from "node:fs"; process.exit(existsSync("done")?0:3)',
+      push: `test -t 1 && test "$DATABASE_URL" = postgres://localhost/demo || exit 1
+echo ' Warning  You are about to execute current statements:'
+echo 'CREATE TABLE "account" ('
+echo '  "id" text PRIMARY KEY NOT NULL'
+echo ');'
+touch done`,
+    });
+    const metadata = join(f.target, ".ai-startup.json");
+    const state = JSON.parse(readFileSync(metadata, "utf8"));
+    state.features.push("billing");
+    writeFileSync(metadata, JSON.stringify(state));
+    writeFileSync(
+      join(f.target, ".env.local"),
+      "DATABASE_URL=postgres://localhost/demo\nSTRIPE_SECRET_KEY=sk_live_fixtureonly\nBETTER_AUTH_SECRET=local-value\n",
+    );
+    const run = terminalCli(f.cwd, f.directory, [], {
+      TEST_VERCEL_TERMINAL: "1",
+      TERM: "xterm",
+    });
+    // Child Node processes run from the generated app.
+    writeFileSync(join(f.target, "terminal.mjs"), "");
+    const result = run(["\r", "\r", "\r", "", "j\r", "jj\r"], "setup", "demo");
+    const output = stripVTControlCharacters(result.output);
+    assert.equal(result.status, 0, output);
+    assert.match(output, /Schema changes +1 table/, output);
+    assert.match(output, /Database schema verified/, output);
+    assertBillingPlans(output);
+    assert.match(
+      output,
+      /Set up Stripe webhooks[\s\S]*Live Stripe account[\s\S]*Local +\.env\.local/,
+      output,
+    );
+    if (deploy) assert.match(output, /Hosted +Vercel · Preview and Production/);
+    else assert.doesNotMatch(output, /Hosted +Vercel/);
+    assert.match(output, /Endpoint +\/api\/billing\/webhook[\s\S]*D commands/);
+    assert.doesNotMatch(
+      output,
+      /CREATE TABLE|sk_live_fixture|stripe prices|stripe listen|webhook_endpoints create|--enabled-events/,
+    );
+    assert.doesNotMatch(f.calls(), /env add|^deploy/m);
+  }
+});
+
+test("interactive setup groups connections and missing secrets, then verifies the deployment", {
+  skip: process.platform === "win32",
+}, () => {
+  for (const ready of [true, false]) {
+    const f = recoveryFixture({
+      probe: "process.exit(0)",
+      commands: `
+      "connect list") echo '{"connectors":[{"uid":"vercel/demo","projects":[]}]}';;
+      "connect create") echo "Authorize in your browser"; echo "> Created connector notion/demo";;
+      "connect attach") exit 0;;
+      "env ls")
+        if test "$4" = preview || test -f stored; then echo '{"envs":[{"key":"DATABASE_URL"},{"key":"BETTER_AUTH_SECRET"}]}'
+        else echo '{"envs":[{"key":"DATABASE_URL"}]}'; fi;;
+      "env add") read -r value && test -n "$value" && touch stored;;
+      "deploy --dry") echo '{"files":[{"path":"package.json"}]}';;
+      "deploy --scope") echo "https://app.vercel.app";;
+      "api /v13/deployments/app.vercel.app") echo '{"projectId":"prj_demo","readyState":"${ready ? "READY" : "BUILDING"}","target":"production"}';;`,
+    });
+    const metadata = join(f.target, ".ai-startup.json");
+    const state = JSON.parse(readFileSync(metadata, "utf8"));
+    state.connections = ["notion", "vercel"];
+    state.connectName = "demo";
+    if (!state.features.includes("integrations"))
+      state.features.push("integrations");
+    writeFileSync(metadata, JSON.stringify(state));
+    writeFileSync(join(f.target, "terminal.mjs"), "");
+    const run = terminalCli(f.cwd, f.directory);
+    const result = run(Array(7).fill("\r"), "setup", "demo");
+    const output = stripVTControlCharacters(result.output);
+    assert.equal(result.status, ready ? 0 : 1, output);
+    assert.match(
+      output,
+      /Connect Notion +Browser approval[\s\S]*Connector +notion\/demo[\s\S]*Access +Search[\s\S]*D commands/,
+      output,
+    );
+    assert.match(
+      output,
+      /Authorize in your browser[\s\S]*Notion connected · demo/,
+    );
+    assert.match(
+      output,
+      /Connect Vercel[\s\S]*existing team connector[\s\S]*Connector +vercel\/demo/,
+    );
+    assert.match(
+      output,
+      /Store deployment secrets on Vercel[\s\S]*Variable +BETTER_AUTH_SECRET\n +Save to +Production\n/,
+    );
+    assert.doesNotMatch(
+      output,
+      /Created connector|vercel connect create|vercel env add|vercel deploy --scope|local-value|[0-9a-f]{64}/,
+    );
+    assert.match(
+      output,
+      /Deploy to Vercel[\s\S]*first deploy may go to Production[\s\S]*Deploying to Vercel[\s\S]*0:00/,
+    );
+    assert.equal(f.calls().match(/^env add /gm)?.length, 1);
+    assert.match(
+      f.calls(),
+      /env add BETTER_AUTH_SECRET --environment production --sensitive/,
+    );
+    assert.equal(f.calls().match(/^deploy --scope/gm)?.length, 1);
+    if (ready) {
+      assert.match(output, /Production ready[\s\S]*https:\/\/app.vercel.app/);
+      assert.equal(output.match(/https:\/\/app.vercel.app/g)?.length, 1);
+    } else {
+      assert.doesNotMatch(output, /Production ready|https:\/\/app.vercel.app/);
+      assert.match(output, /Waiting for Vercel to confirm readiness/);
+    }
+  }
+});
+
+test("interactive dry run browses one card at a time and makes no service calls or project writes", {
+  skip: process.platform === "win32",
+}, () => {
+  const cwd = workspace();
+  const target = generate(join(cwd, "demo"), [
+    "--features",
+    "billing,deploy",
+    "--integrations",
+    "notion,vercel",
+  ]);
+  mkdirSync(join(target, ".vercel"));
+  writeFileSync(
+    join(target, ".vercel/project.json"),
+    JSON.stringify({
+      projectId: "prj_demo",
+      orgId: "team_demo",
+      projectName: "demo-linked",
+    }),
+  );
+  const trap = `touch "${join(cwd, "called")}"; exit 1`;
+  const path = fakeBin({ vercel: trap, stripe: trap, npm: trap, pnpm: trap });
+  const inspect = () =>
+    readdirSync(target, { recursive: true }).map((file) => [
+      file,
+      statSync(join(target, file)).mtimeMs,
+    ]);
+  const before = inspect();
+  const run = terminalCli(cwd, path);
+  const result = run(["\r", "\r".repeat(11)], "setup", "demo", "--dry-run");
+  const plain = stripVTControlCharacters(result.output);
+  assert.equal(result.status, 0, plain);
+  assert.match(plain, /Dry run[\s\S]*demo-linked[\s\S]*1 \/ 11/, plain);
+  assert.deepEqual(
+    Array.from(
+      plain.matchAll(
+        /❯ (Marketplace|Database|AI models|Payments|Integrations|Deployment)/g,
+      ),
+      (match) => match[1],
+    ),
+    [
+      "Marketplace",
+      "Marketplace",
+      "Database",
+      "Database",
+      "AI models",
+      "Payments",
+      "Payments",
+      "Integrations",
+      "Integrations",
+      "Deployment",
+      "Deployment",
+    ],
+  );
+  assert.match(
+    plain,
+    /Set up Neon Postgres[\s\S]*Connect Stripe[\s\S]*Sync development settings[\s\S]*Apply the database schema[\s\S]*AI Gateway · Free tier models/,
+  );
+  assert.match(
+    plain,
+    /Add credits in Vercel to use other models\.[\s\S]*Primary +google\/gemini-2\.5-flash[\s\S]*Fallback +openai\/gpt-5-mini/,
+  );
+  assertBillingPlans(plain);
+  assert.match(plain, /Set up Stripe webhooks[\s\S]*Hosted +Vercel/);
+  assert.match(
+    plain,
+    /Connect Notion[\s\S]*Connect Vercel[\s\S]*Save to +Preview and Production[\s\S]*11 \/ 11[\s\S]*Deploy to Vercel[\s\S]*Preview closed. Nothing changed./,
+  );
+  assert.doesNotMatch(
+    plain,
+    /Vercel CLI is installed|Linked to|vercel install|stripe prices|--scope|Run this step|Apply these steps|skipped/,
+  );
+  const details = run(["\r", "d\u001b[Cq"], "setup", "demo", "--dry-run");
+  assert.match(details.output, /vercel install neon[\s\S]*--scope team_demo/);
+  assert.doesNotMatch(details.output, /vercel install stripe/);
+  const prices = run(
+    ["\r", `${"\r".repeat(5)}dq`],
+    "setup",
+    "demo",
+    "--dry-run",
+  );
+  assert.match(prices.output, /--name Pro[\s\S]*--name Team/);
+  assert.doesNotMatch(prices.output, /--name Free|free_monthly/);
+  assert.equal(existsSync(join(cwd, "called")), false);
+  assert.deepEqual(inspect(), before);
+
+  const agent = join(target, "agent/agent.ts");
+  writeFileSync(
+    agent,
+    readFileSync(agent, "utf8").replace("openai/gpt-5-mini", "custom/other"),
+  );
+  const custom = run(
+    ["\r", `${"\r".repeat(4)}q`],
+    "setup",
+    "demo",
+    "--dry-run",
+  );
+  assert.match(custom.output, /AI Gateway model access[\s\S]*custom\/other/);
+  assert.doesNotMatch(custom.output, /Free tier models|Add credits/);
 });

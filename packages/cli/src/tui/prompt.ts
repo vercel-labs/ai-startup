@@ -18,6 +18,16 @@ import {
 } from "./layout.ts";
 
 import { type Preview, renderPreview } from "./previews.ts";
+import {
+  type PreviewStep,
+  type SetupAction,
+  type SetupProgress,
+  type SetupReview,
+  setupActionRows,
+  setupPreviewFrame,
+  setupProgressRows,
+  setupReviewRows,
+} from "./setup.ts";
 
 export class PromptCancelledError extends Error {
   constructor() {
@@ -230,7 +240,11 @@ function actions(
   toggle?: string,
 ) {
   const size = columns() - inset;
-  const buttons = choices.join("  ");
+  const full = choices.join("  ");
+  const buttons =
+    width(full) <= size
+      ? full
+      : choices.map((choice) => choice.trimEnd()).join("  ");
   const hints: Array<[string, string]> = [
     ["← →", "choose"],
     ["Enter", "confirm"],
@@ -242,8 +256,11 @@ function actions(
       : keyHints(...hints);
   return surface([
     ...context,
-    ...(message ? wrapPlain(message, size) : []),
-    "",
+    ...(message
+      ? [...wrapPlain(message, size), ""]
+      : context.at(-1) === ""
+        ? []
+        : [""]),
     ...(width(buttons) <= size ? [buttons] : choices),
     "",
     ...wrapText(keys, size),
@@ -378,7 +395,7 @@ interface ConfirmOptions {
   initialValue?: boolean;
   yesLabel?: string;
   noLabel?: string;
-  review?: ProjectReview;
+  review?: ProjectReview | SetupReview;
   project?: { name: string; status: string[] };
 }
 
@@ -433,11 +450,10 @@ class ConfirmPrompt extends Prompt<boolean> {
     const { review, project, message } = this.options;
     const size = columns() - inset;
     if (review) {
-      const rows = reviewRows(
-        review,
-        size,
-        this.expanded ? "details" : "summary",
-      );
+      const rows =
+        "steps" in review
+          ? setupReviewRows(review, size, this.expanded)
+          : reviewRows(review, size, this.expanded ? "details" : "summary");
       const toggle = this.expanded ? "summary" : "details";
       const frame = actions("", choices, rows, toggle);
       // Leave one line for the cursor so expanding the review never pushes
@@ -486,6 +502,15 @@ class ConfirmPrompt extends Prompt<boolean> {
   }
 }
 
+export function reviewSetup(review: SetupReview, dryRun = false) {
+  return confirm({
+    message: "Set up Vercel now?",
+    review: { ...review, dryRun },
+    yesLabel: dryRun ? "Preview" : "Continue",
+    noLabel: dryRun ? "Cancel" : "Set up later",
+  });
+}
+
 export function confirm(options: ConfirmOptions): Promise<boolean> {
   return new ConfirmPrompt(options).run();
 }
@@ -506,6 +531,8 @@ export interface Choice<V> {
 }
 
 interface SelectOptions<V> {
+  progress?: SetupProgress;
+  step?: SetupAction;
   stage?: CreateStage;
   inline?: boolean;
   message: string;
@@ -584,6 +611,9 @@ function choiceRows<V>(
 
 class SelectPrompt<V> extends Prompt<V> {
   private cursor = 0;
+  private offset = 0;
+  private scrollable = false;
+  private expanded = false;
 
   private readonly options: SelectOptions<V>;
 
@@ -610,6 +640,15 @@ class SelectPrompt<V> extends Prompt<V> {
   }
 
   protected override onKey(key: Key) {
+    if (this.options.step?.collapseCommands && key.name === "d") {
+      this.expanded = !this.expanded;
+      this.offset = 0;
+      return;
+    }
+    if (this.scrollable && (key.name === "up" || key.name === "down")) {
+      this.offset = Math.max(0, this.offset + (key.name === "up" ? -1 : 1));
+      return;
+    }
     if (key.name === "return") {
       const choice = this.options.options[this.cursor];
       if (!choice || choice.separator || choice.disabled) return;
@@ -637,9 +676,43 @@ class SelectPrompt<V> extends Prompt<V> {
       const buttons = this.options.options.map((choice, i) =>
         button(choice.label, i === this.cursor),
       );
-      if (width(buttons.join("  ")) <= columns() - 2) {
-        return actions(this.options.message, buttons);
+      const { message, progress, step } = this.options;
+      if (step) {
+        const size = columns() - inset;
+        const rows = setupActionRows(step, size, this.expanded);
+        const toggle = step.collapseCommands
+          ? this.expanded
+            ? "summary"
+            : typeof step.command === "string"
+              ? "command"
+              : "commands"
+          : undefined;
+        const draw = (content: string[]) =>
+          actions(message, buttons, content, toggle);
+        const height = io.output.rows || 24;
+        const available = height - frameHeight(draw([""])) - 1;
+        const summary =
+          progress && !step.deployProject
+            ? setupProgressRows(progress, size, available - rows.length - 1)
+            : [];
+        this.scrollable = rows.length > available;
+        if (!this.scrollable) {
+          this.offset = 0;
+          return draw([
+            ...summary,
+            ...(summary.length ? [""] : []),
+            ...rows,
+            "",
+          ]);
+        }
+        const visible = Math.max(1, available - 1);
+        this.offset = Math.min(this.offset, rows.length - visible);
+        const end = this.offset + visible;
+        const position = `↑↓ ${this.offset + 1}–${end} / ${rows.length}`;
+        return draw([...rows.slice(this.offset, end), position, ""]);
       }
+      if (width(buttons.join("  ")) <= columns() - 2)
+        return actions(message, buttons);
     }
     return this.frame(
       this.options.message,
@@ -842,10 +915,78 @@ export function multiselect<V>(options: MultiselectOptions<V>): Promise<V[]> {
 
 /* -------------------------------------------------------------------------- */
 
+// This prompt navigates an already prepared plan. It has no execution action.
+class SetupPreviewPrompt extends Prompt<void> {
+  private index = 0;
+  private offset = 0;
+  private expanded: boolean;
+  private readonly project: string;
+  private readonly steps: PreviewStep[];
+  private readonly verbose: boolean;
+
+  constructor(project: string, steps: PreviewStep[], verbose: boolean) {
+    super();
+    this.project = project;
+    this.steps = steps;
+    this.verbose = verbose;
+    this.expanded = verbose;
+  }
+
+  protected override onKey(key: Key) {
+    if (key.name === "escape" || key.name === "q") return true;
+    if (key.name === "up" || key.name === "down") {
+      this.offset += key.name === "up" ? -1 : 1;
+    } else if (key.name === "d" && this.steps[this.index]?.command) {
+      this.expanded = !this.expanded;
+      this.offset = 0;
+    } else if (
+      key.name === "left" ||
+      key.name === "right" ||
+      key.name === "return"
+    ) {
+      const next = this.index + (key.name === "left" ? -1 : 1);
+      if (next === this.steps.length && key.name === "return") return true;
+      if (next < 0 || next >= this.steps.length) return;
+      this.index = next;
+      this.offset = 0;
+      this.expanded = this.verbose;
+    }
+  }
+
+  protected override render() {
+    const frame = setupPreviewFrame(
+      this.project,
+      this.steps,
+      this.index,
+      this.expanded,
+      this.offset,
+      columns() - inset,
+      io.output.rows || 24,
+    );
+    this.offset = frame.offset;
+    return surface(frame.lines);
+  }
+
+  protected override value() {}
+  protected override summary() {
+    return "";
+  }
+}
+
+export async function previewSetup(
+  project: string,
+  steps: PreviewStep[],
+  verbose = false,
+) {
+  if (steps.length) await new SetupPreviewPrompt(project, steps, verbose).run();
+}
+
 export type StepAction = "run" | "skip" | "quit";
 
 /** The recurring "do this now?" question in the setup walkthrough. */
 export async function stepAction(options: {
+  progress?: SetupProgress;
+  step?: SetupAction;
   message: string;
   canSkip: boolean;
   /** The command is shown and not executed. */
@@ -854,7 +995,11 @@ export async function stepAction(options: {
   const choices: Array<Choice<StepAction>> = [
     {
       value: "run",
-      label: options.dryRun ? "Next" : "Run",
+      label: options.dryRun
+        ? "Next"
+        : options.step?.deployProject
+          ? "Deploy"
+          : "Run",
     },
   ];
   if (options.canSkip) {
@@ -868,7 +1013,13 @@ export async function stepAction(options: {
     label: "Stop here",
   });
   return select({
-    message: options.dryRun ? "Dry run" : options.message,
+    message: options.dryRun
+      ? "Dry run"
+      : options.step?.deployProject
+        ? ""
+        : options.message,
+    progress: options.progress,
+    step: options.step,
     options: choices,
     inline: true,
   });

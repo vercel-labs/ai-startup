@@ -9,7 +9,18 @@ Create an app with the interactive wizard, configure its database, and start the
 npx ai-startup my-startup
 ```
 
-Choose a new directory name, then select optional features, integrations, and a package manager. Review the plan and confirm to write the files. The wizard offers to install dependencies, initialize Git, and [set up Vercel](/docs/setup).
+Choose a subscription product or an [internal workspace](workspaces.md), then pick integrations. The wizard prefers pnpm when installed. If you launch with `npx` and pnpm is unavailable, it uses npm. Pass `--package-manager npm` to choose npm explicitly. Review the plan and confirm to write the files. The wizard offers to install dependencies, initialize Git, and [set up Vercel](setup.md).
+
+### Choose where to store your code
+
+When the wizard initializes Git, **Keep local for now** is the default. To publish with [GitHub CLI](https://cli.github.com/), choose one of the following options.
+
+- **Create a new GitHub repository** under your account or an organization. Choose a name and visibility. New repositories default to private.
+- **Connect an existing repository** by entering `owner/repo` or a GitHub URL. You need write access to an empty repository. Even a README counts as an existing commit.
+
+Review the destination before approving the first commit and push to `main`. Your `.env.local` stays local. The assistant’s [GitHub integration](connections.md) is a separate choice for each app user.
+
+The wizard skips the GitHub question inside an existing Git repository and with `--yes` or `--no-git`.
 
 ## Preview a project
 
@@ -20,7 +31,7 @@ Pass `--dry-run` to see the plan before creating a directory. During creation, `
 npx ai-startup my-startup --features blog --no-integrations --dry-run
 ```
 
-See [Commands](/docs/commands) for the full list of options.
+See [Commands](commands.md) for the full list of options.
 
 ## Run locally
 
@@ -31,8 +42,8 @@ cd my-startup
 npm run dev
 ```
 
-Use the equivalent command for your package manager. Visit [localhost:3000](http://localhost:3000), create an account, and open the assistant from the dashboard.
+Use the equivalent command for your package manager. For a workspace, [invite the first owner](workspaces.md#invite-the-owner) before signing up. For a subscription product, register and choose a plan. Open the assistant from the dashboard.
 
 ## Make your first change
 
-Check `npx ai-startup@latest --help` for `add`. If available, run `npx ai-startup add` from the project root to choose a page, feature, or connection. See [Extend your app](/docs/add) for a preview before you write changes.
+Run `npx ai-startup add` from the project root to choose a page, feature, or connection. See [Extend your app](add.md) for a preview before you write changes.

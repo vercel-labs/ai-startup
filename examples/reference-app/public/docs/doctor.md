@@ -2,8 +2,6 @@
 
 Use `doctor` inside a trusted app to check the toolchain, project link, environment, and database. By default it reports issues without making repairs.
 
-> **Release preview.** Check that `npx ai-startup@latest --help` lists `doctor` before using these examples.
-
 ## Basic usage
 
 ```bash
@@ -22,7 +20,7 @@ A failed required check returns exit code `1`. Review the reported issue before 
 npx ai-startup doctor --fix
 ```
 
-Repairs require an interactive terminal. Confirm each change individually. When the issue is resolved, run [setup](/docs/setup) again.
+Repairs require an interactive terminal. The CLI can install dependencies, sign in, refresh development settings, or allow a retry after you check the previous operation. It never applies SQL or deploys during repairs. Confirm each change individually. When the issue is resolved, run [setup](setup.md) again.
 
 ## File conflicts
 

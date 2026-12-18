@@ -14,7 +14,7 @@ interface HelpPage {
 
 const globalOptions: Row[] = [
   ["-h, --help", "Show help for the current command"],
-  ["--verbose", "Show generation progress and command timings"],
+  ["--verbose", "Show generation progress, setup commands, SQL and timings"],
   ["-v, --version", "Print the installed version"],
 ];
 
@@ -55,7 +55,10 @@ const pages: Record<Topic, HelpPage> = {
         "--features <IDS>",
         "Set feature IDs with commas. Use none for the core app",
       ],
-      ["--git, --no-git", "Initialize or skip a Git repository"],
+      [
+        "--git, --no-git",
+        "Initialize local Git or skip Git and the GitHub prompt",
+      ],
       ...install,
       [
         "--integrations <IDS>",
@@ -66,7 +69,10 @@ const pages: Record<Topic, HelpPage> = {
         "-n, --name <NAME>",
         "Set the package name. Defaults to the directory name",
       ],
-      ["--package-manager <PM>", `Choose ${PACKAGE_MANAGERS.join(", ")}`],
+      [
+        "--package-manager <PM>",
+        `Choose ${PACKAGE_MANAGERS.join(", ")}. Prefers installed pnpm`,
+      ],
       ["--setup, --no-setup", "Run or skip guided Vercel setup after creation"],
       ["--title <TITLE>", "Set the display name in the app"],
       ["-y, --yes", "Accept defaults without prompting"],

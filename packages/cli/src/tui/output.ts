@@ -1,6 +1,7 @@
 // Non-interactive output: banners, notes, spinners, and the step ledger. These
 // all write plain lines so a piped log reads the same as the terminal session.
 
+import type { MarketplaceResource } from "../setup/marketplace.ts";
 import { cliCommand } from "../setup/process.ts";
 import { bold, S, SPINNER_FRAMES, width, wrapText } from "./ansi.ts";
 import {
@@ -8,11 +9,14 @@ import {
   inset,
   masthead,
   type ProjectReview,
+  pad,
   panelWidth,
   type Row,
   reviewRows,
   surface,
+  wrapPlain,
 } from "./layout.ts";
+import { type SetupProgress, setupProgressRows, vercelRows } from "./setup.ts";
 
 let sink: NodeJS.WriteStream = process.stdout;
 
@@ -172,12 +176,86 @@ export interface Spinner {
   ): void;
 }
 
-export function spinner(message: string, transient = false): Spinner {
+export function integrationResult(
+  provider: string,
+  requested: string,
+  project?: string,
+  resource?: MarketplaceResource,
+) {
+  if (!sink.isTTY) {
+    success(`${provider} connected`);
+    return;
+  }
+  const size = panelWidth(sink.columns) - inset;
+  const name = resource?.name ?? requested;
+  const target = resource?.project ?? project;
+  const title = bold(`${S.checkOn}  ${provider} connected`);
+  const label = "Open dashboard ↗";
+  const link = resource?.dashboard
+    ? `\u001B]8;;${resource.dashboard}\u001B\\${label}\u001B]8;;\u001B\\`
+    : undefined;
+  const inline = link && width(title) + label.length + 3 <= size;
+  const rows = inline
+    ? [pad(title, size - label.length) + link]
+    : wrapPlain(`${S.checkOn}  ${provider} connected`, size).map(bold);
+  const fields: Row[] = [
+    [provider === "Neon" ? "Database" : "Resource", name],
+    target
+      ? ["Project", `${target} · Development`]
+      : ["Environment", "Development"],
+  ];
+  for (const [key, value] of fields) {
+    const field = size >= 32 ? pad(key, 12) + value : `${key}  ${value}`;
+    rows.push(...wrapPlain(field, size - 3).map((part) => `   ${part}`));
+  }
+  if (link && !inline) rows.push(`   ${link}`);
+  write(surface(rows));
+}
+
+export function setupSummary(progress: SetupProgress) {
+  write(
+    surface(
+      setupProgressRows(progress, panelWidth(sink.columns) - inset, Infinity),
+    ),
+  );
+}
+
+export function deploymentResult(project: string, target: string, url: string) {
+  const label =
+    target === "production"
+      ? "Production"
+      : target === "preview"
+        ? "Preview"
+        : "Deployment";
+  const size = panelWidth(sink.columns) - inset;
+  const title = `${label} ready`;
+  const rows = vercelRows(title, project, size, url);
+  // A long deployment URL needs the full terminal width to stay clickable.
+  if (!rows.some((row) => row.includes(url))) {
+    write(surface(vercelRows(title, project, size)));
+    write(`   ${url}`);
+  } else write(surface(rows));
+}
+
+export function spinner(
+  message: string,
+  transient = false,
+  setup?: SetupProgress,
+): Spinner {
   let current = message;
   let frame = 0;
   let painted = false;
 
   const isTTY = Boolean(sink.isTTY);
+  const deploying = isTTY && setup?.active === "deploy";
+  const started = Date.now();
+  const size = panelWidth(sink.columns) - inset;
+  const rows = deploying
+    ? vercelRows("Deploying to Vercel", setup.review.name, size)
+    : isTTY && setup
+      ? setupProgressRows(setup, size, (sink.rows || 24) - 4)
+      : [];
+  if (rows.length) write(surface(rows));
   const clear = () => {
     if (painted && isTTY) sink.write("\u001B[2K\r");
     painted = false;
@@ -186,8 +264,12 @@ export function spinner(message: string, transient = false): Spinner {
     if (!isTTY) return;
     clear();
     const glyph = SPINNER_FRAMES[frame % SPINNER_FRAMES.length];
+    const elapsed = Math.floor((Date.now() - started) / 1000);
+    const clock = deploying
+      ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}   `
+      : "";
     sink.write(
-      `   ${glyph}  ${current.slice(0, Math.max(1, (sink.columns || 80) - 7))}`,
+      `   ${glyph}  ${(clock + current).slice(0, Math.max(1, (sink.columns || 80) - 7))}`,
     );
     painted = true;
     frame += 1;
@@ -210,6 +292,7 @@ export function spinner(message: string, transient = false): Spinner {
     ) {
       if (timer) clearInterval(timer);
       clear();
+      if (rows.length) sink.write(`\u001B[${rows.length + 1}A\u001B[0J`);
       if (transient && isTTY && status === "success") return;
       const text = final ?? current;
       const symbol =
@@ -229,11 +312,12 @@ export function spinner(message: string, transient = false): Spinner {
 export async function withProgress<T>(
   message: string,
   work: Promise<T>,
+  setup?: SetupProgress,
 ): Promise<T> {
   if (!sink.isTTY) return work;
   let progress: Spinner | undefined;
   const timer = setTimeout(() => {
-    progress = spinner(message, true);
+    progress = spinner(message, true, setup);
   }, 200);
   timer.unref();
   try {

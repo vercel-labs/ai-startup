@@ -16,6 +16,8 @@ function wrap(open: number, close: number) {
 }
 
 export const bold = wrap(1, 22);
+export const dim = wrap(2, 22);
+export const inverse = wrap(7, 27);
 export const underline = wrap(4, 24);
 
 function glyph(fancy: string, plain: string) {

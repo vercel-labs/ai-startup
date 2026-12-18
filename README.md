@@ -1,177 +1,139 @@
-<a href="https://vercel.com/labs#active-experiments"><img alt="Vercel Labs Experiment" src="https://img.shields.io/badge/LABS-EXPERIMENT-0a0a0a.svg?style=for-the-badge&logo=Vercel&labelColor=000000" height="28"></a>
-
 # ai-startup
 
-[![npm version](https://img.shields.io/npm/v/ai-startup?style=flat-square&labelColor=000&color=000)](https://www.npmjs.com/package/ai-startup)
-[![Apache-2.0 License](https://img.shields.io/badge/License-Apache--2.0-000?style=flat-square&labelColor=000&color=000)](#license)
+Build a Next.js app with an AI assistant that works with each user's connected accounts.
+Invite your team to a private workspace or sell subscriptions with Stripe.
 
-The source for [`ai-startup`](https://www.npmjs.com/package/ai-startup), a CLI
-that generates a subscription product or an invite-only internal workspace
-with an [Eve](https://eve.dev) assistant. It then sets the app up on Vercel.
+[![Vercel Labs Experiment](https://img.shields.io/badge/LABS-EXPERIMENT-0a0a0a.svg?style=for-the-badge&logo=Vercel&labelColor=000000)](https://vercel.com/labs#active-experiments)
+[![npm version](https://img.shields.io/npm/v/ai-startup.svg?style=for-the-badge&labelColor=000000)](https://www.npmjs.com/package/ai-startup)
+[![Apache-2.0 license](https://img.shields.io/github/license/vercel-labs/ai-startup.svg?style=for-the-badge&labelColor=000000)](https://github.com/vercel-labs/ai-startup/blob/main/LICENSE)
+[![Monthly npm downloads](https://img.shields.io/npm/dm/ai-startup.svg?style=for-the-badge&labelColor=000000&label=downloads)](https://www.npmjs.com/package/ai-startup)
+[![ai-startup on skills.sh](https://img.shields.io/badge/skills.sh-Install-0a0a0a.svg?style=for-the-badge&labelColor=000000)](https://skills.sh/vercel-labs/ai-startup/ai-startup)
+
+## Quick start
+
+Use [Node.js](https://nodejs.org/) 24 or newer to run the generated app. From the directory where you keep your projects, run the wizard.
 
 ```bash
 npx ai-startup
 ```
 
-Inside a generated project, run `npx ai-startup add` to add pages, features
-or connections. Search the add catalog for Eve channels and extensions.
-Coding agents can preview changes with `npx ai-startup add blog --json`.
+Choose a mode, name the project, and pick integrations. Review the plan before
+the wizard writes files. The wizard prefers pnpm when installed, even when
+launched with `npx`. To use npm explicitly, run `npx ai-startup --package-manager npm`.
 
-To use the CLI, read the [package README](packages/cli/README.md). This README
-covers working on the repository.
+For a new Git project, keep your code local or use [GitHub CLI](https://cli.github.com/)
+to create a repository or push to an empty one. New repositories default to
+private. The wizard asks before creating a repository or pushing your code.
 
-## Repository layout
+Set up Vercel now or run `npx ai-startup setup` inside your project later.
+During setup, you can connect your repository for automatic deployments.
 
-| Path | What it is |
+![The CLI creates an invite-only workspace with three integrations. The generated Skills page shows meeting prep, project handoff, and weekly update.](docs/ai-startup.gif)
+
+## Choose what to build
+
+| | Internal workspace | Subscription product |
+| --- | --- | --- |
+| Access | Invite only | Public sign-up |
+| Assistant | Private chats and schedules | Private chats and schedules |
+| Connected accounts | Per user | Per user |
+| Shared team skills | Meeting prep, handoffs, weekly updates | — |
+| Website and blog | — | Included by default |
+| Billing | — | Stripe plans and monthly usage limits |
+
+Pick a mode up front to skip the first question.
+
+```bash
+# Invite your team
+npx ai-startup acme --mode internal
+
+# Sell access to your assistant
+npx ai-startup my-product --mode subscription
+```
+
+To see what the CLI would create without writing files or provisioning services,
+preview a project with the connections you want.
+
+```bash
+npx ai-startup demo --mode internal --integrations github,notion --dry-run
+```
+
+## What's included
+
+- **App** — Next.js, Tailwind CSS, and editable shadcn/ui components.
+- **Accounts** — Better Auth and Neon Postgres with Drizzle.
+- **Assistant** — [Eve](https://eve.dev) with chat history, scheduled tasks, web search, and an isolated sandbox.
+- **Connections** — GitHub, Notion, and Vercel are available by default. Each user connects their own accounts. Google requires an OAuth client.
+
+## Open your app
+
+After setup, start the development server in your project directory. For an
+internal workspace, run `npm run workspace:owner` first. Enter your email and
+use the private path it prints to sign up once the server starts.
+
+```bash
+npm run dev
+```
+
+Open the URL printed by the server. Connect GitHub in **Integrations** and
+ask the assistant which pull requests need review. You can also schedule a
+weekly summary in chat.
+
+The first Vercel deployment can go to production. Review the setup steps
+before approving them. Some services may incur charges.
+
+## Coding agents
+
+Install the [ai-startup skill](https://skills.sh/vercel-labs/ai-startup/ai-startup) for Codex, Claude Code, Cursor, or another compatible agent.
+
+```bash
+npx skills add vercel-labs/ai-startup
+```
+
+> Create a private workspace called Acme with GitHub and Notion. Show me the
+> plan before writing files. Ask me before deploying to Vercel.
+
+The agent runs the commands. You sign in to services and approve provider requests in your browser.
+
+## Extend your app
+
+From the generated project, preview a signed-in reports page. Remove
+`--dry-run` to create the page and add it to the dashboard sidebar.
+
+```bash
+npx ai-startup add page dashboard/reports --dry-run
+```
+
+Edit the new page in `app/dashboard/reports/page.tsx`. Change how the
+assistant responds in `agent/instructions.md`.
+
+## Commands
+
+| Command | Purpose |
 | --- | --- |
-| [`examples/reference-app`](examples/reference-app) | The hand-built Next.js app that supplies the shared template. |
-| [`examples/custom-skills`](examples/custom-skills) | Optional in-chat skill authoring for internal workspaces using Eve and Vercel Blob. |
-| [`packages/cli`](packages/cli) | The `ai-startup` CLI: the feature catalog, the generator, the setup walkthrough, and the templates. |
-| [`packages/feature-kit`](packages/feature-kit) | The types that feature definitions are written against. Bundled into the CLI. |
-| [`packages/python`](packages/python) | The PyPI distribution, which runs the same CLI through Node. |
-| [`skills/ai-startup`](skills/ai-startup) | The agent skill that teaches coding agents to use the CLI. |
-| [`docs/engine-spec.md`](docs/engine-spec.md) | The design of the generator engine. |
+| `npx ai-startup [directory]` | Create an app or open the menu in a generated project |
+| `npx ai-startup add` | Add pages, features, or connections |
+| `npx ai-startup list` | List built-in features and integrations |
+| `npx ai-startup list --registry` | Browse Eve connections, channels, and extensions |
+| `npx ai-startup setup` | Configure services or resume setup |
+| `npx ai-startup doctor` | Check the project, database, and deployment |
+| `npx ai-startup help add` | Show options and examples for a command |
 
-Edit the reference app for shared code or `packages/cli/templates/_authored/`
-for template-specific files like the internal workspace. Regenerate the
-packaged copies after editing the sources.
+## Documentation
 
-```bash
-cd packages/cli && node scripts/sync-templates.mjs
-```
+- [Quick start](examples/reference-app/public/docs/quick-start.md) and [command reference](examples/reference-app/public/docs/commands.md)
+- [Workspace setup and team skills](examples/reference-app/public/docs/workspaces.md)
+- [Stripe subscriptions and usage limits](examples/reference-app/public/docs/features.md#enable-billing)
+- [Vercel setup and database migrations](examples/reference-app/public/docs/setup.md) and [troubleshooting](examples/reference-app/public/docs/doctor.md)
+- [Adding pages and features](examples/reference-app/public/docs/add.md), [personal connections](examples/reference-app/public/docs/connections.md), and [Eve extensions](examples/reference-app/public/docs/eve.md)
+- [Coding agent setup](examples/reference-app/public/docs/agents.md)
 
-`node scripts/sync-templates.mjs --check` fails when the templates and the
-reference app differ, and packing the CLI runs that check first.
+## Contributing
 
-## Development
-
-Use the latest Node.js LTS release (24 or newer) and pnpm 11. Install from the repository root:
-
-```bash
-pnpm install
-```
-
-Run every check from the root, the same ones CI runs on each pull request:
-
-```bash
-pnpm typecheck && pnpm lint && pnpm build && pnpm test && pnpm format:check
-```
-
-On a fresh checkout, the root `pnpm build` and `pnpm test` commands use
-offline placeholder values for the reference app. They write no environment
-files. If you set any required variable or add an app environment file, provide
-all five required settings listed below. Deployments and direct app builds
-always require a configured environment.
-
-To check one package:
-
-```bash
-pnpm --filter ai-startup test
-```
-
-```bash
-pnpm --filter reference-app typecheck && pnpm --filter reference-app lint && pnpm --filter reference-app test
-```
-
-### Try the CLI as a user would
-
-Pack the CLI and run the tarball from outside the repository. This runs exactly
-what npm would ship, with no workspace links:
-
-```bash
-cd packages/cli && npm pack --pack-destination /tmp/ais-pack
-```
-
-```bash
-npx -y --package="$(ls /tmp/ais-pack/ai-startup-*.tgz | tail -1)" ai-startup
-```
-
-To run it without packing, build it and call the binary directly:
-
-```bash
-cd packages/cli && pnpm build && node bin/ai-startup.mjs --help
-```
-
-### Try the coding agent skill locally
-
-From the repository root, link the skill into a temporary project and install
-the local npm tarball there. Skill edits are live. Repack after CLI changes.
-
-```bash
-work=$(mktemp -d)
-mkdir -p "$work/.agents/skills" "$work/.claude/skills"
-ln -s "$PWD/skills/ai-startup" "$work/.agents/skills/ai-startup"
-ln -s "$PWD/skills/ai-startup" "$work/.claude/skills/ai-startup"
-(cd packages/cli && npm pack --silent --pack-destination "$work")
-npm install --prefix "$work" --no-audit --no-fund "$work"/ai-startup-*.tgz
-cd "$work" && git init -q
-ln -s node_modules/.bin/ai-startup ai-startup
-```
-
-Start Codex, Claude Code, or OpenCode there and try this prompt.
-
-> Use the ai-startup skill with `./ai-startup` for every command. Preview
-> an internal workspace called acme with GitHub and Notion. List the team
-> skills and show the command you ran. Stop after the preview.
-
-Expect `--mode internal`, `--json --summary`, three team skills, no blog or billing, and no
-`acme` directory. The preview doesn't provision services or connect accounts.
-
-For the full agent flow, the agent runs every command. It links the confirmed
-team, runs `setup --agent` and opens Marketplace for your decisions. It
-checks the connection with `--wait` and asks before a possible Production
-release. Owner sign-up opens privately in your browser. See the
-[agent setup protocol](packages/cli/README.md#agent-setup-protocol).
-
-### Run the reference app
-
-To test the full flow, including Vercel setup, generate an app with the packed
-CLI above. Its `setup` step provisions everything, so you don't copy keys by
-hand.
-
-The reference app itself has no setup command. It reads
-`examples/reference-app/.env.local`, which needs `DATABASE_URL`,
-`BETTER_AUTH_SECRET` (at least 32 characters), `BETTER_AUTH_URL`,
-`STRIPE_SECRET_KEY` (a sandbox key), and `STRIPE_WEBHOOK_SECRET` (from
-`stripe listen`). The [reference app README](examples/reference-app/README.md)
-explains each one, the schema, and the test suites. Then start it:
-
-```bash
-pnpm --filter reference-app dev
-```
-
-Open http://localhost:3000 for the package homepage. To try the dashboard,
-sign up at http://localhost:3000/sign-up and open `/dashboard`.
-Use a development database because `db:push` changes the schema directly.
-
-## Releasing
-
-1. Bump `version` in `packages/cli/package.json`.
-2. Regenerate the skill's catalog with
-   `pnpm --filter ai-startup sync:skill`, which a test checks.
-3. Commit, then push a tag that matches the version. The
-   [release workflow](.github/workflows/release.yml) checks the tag against
-   `package.json`, runs the tests, and publishes to npm with provenance through
-   npm trusted publishing. Packing checks the templates and builds the CLI first:
-
-   ```bash
-   git tag v1.2.3 && git push origin v1.2.3
-   ```
-
-4. For PyPI, copy the built CLI into the Python package, then build and upload
-   it:
-
-   ```bash
-   node packages/python/scripts/vendor.mjs && cd packages/python && uv build && uv publish
-   ```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local development, template
+generation, tests, and releases. The [reference app](examples/reference-app)
+supplies the shared code for generated projects.
 
 ## License
 
 [Apache-2.0](https://github.com/vercel-labs/ai-startup/blob/main/LICENSE)
-
-## Checking both CLI packages
-
-Run `pnpm test:cli` after `pnpm install` with Bash, npm and [uv](https://docs.astral.sh/uv/) available.
-The same check runs on pull requests and pushes to any branch. It installs fresh npm
-and Python packages in temporary directories, checks help and JSON output,
-generates a blog app and previews setup without provisioning services.

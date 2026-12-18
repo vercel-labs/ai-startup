@@ -1,6 +1,5 @@
-// Running other people's CLIs. Two rules hold everywhere in here: the exact
-// argv is shown before it runs, and nothing sensitive is ever passed in argv,
-// because argv is visible to every process on the machine.
+// Setup lets people review commands before running them. Keep sensitive
+// values out of argv, which other processes on the machine can see.
 
 import { statSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
@@ -31,6 +30,8 @@ export interface RunOptions {
    * stdin stays on the real terminal, which is where prompts read from.
    */
   capture?: boolean;
+  /** Change only what is displayed. Keep the complete streams for verification. */
+  filterOutput?: (text: string) => string;
   /** Written to the child's stdin and never logged. */
   stdin?: string;
   env?: Record<string, string | undefined>;
@@ -74,12 +75,16 @@ export function run(
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-      if (options.interactive) childTerminal.write(chunk);
+      const text = chunk.toString();
+      stdout += text;
+      if (options.interactive)
+        childTerminal.write(options.filterOutput?.(text) ?? chunk);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-      if (options.interactive) process.stderr.write(chunk);
+      const text = chunk.toString();
+      stderr += text;
+      if (options.interactive)
+        process.stderr.write(options.filterOutput?.(text) ?? chunk);
     });
 
     if (options.stdin !== undefined && child.stdin) {
