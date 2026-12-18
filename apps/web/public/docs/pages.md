@@ -1,8 +1,6 @@
 # Pages
 
-Generate a public page or a signed-in dashboard page and add it to the correct navigation menu. Each page starts with placeholder content.
-
-> **Release preview.** Check that `npx ai-startup@latest --help` lists `add` before using these examples.
+Generate a public page or a signed-in dashboard page and add it to the correct navigation menu. Internal workspaces support dashboard pages only. Each page starts with placeholder content.
 
 ## Basic usage
 
@@ -27,7 +25,7 @@ Edit `app/(marketing)/about/page.tsx` or `app/dashboard/reports/page.tsx` to cus
 
 ## Combine additions
 
-Use `--pages` to add pages alongside a [feature](/docs/features). Preview the change before applying it.
+Use `--pages` to add pages alongside a [feature](features.md). Preview the change before applying it.
 
 ```bash
 npx ai-startup add --pages about,dashboard/reports --features blog --dry-run

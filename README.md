@@ -24,6 +24,7 @@ covers working on the repository.
 
 | Path | What it is |
 | --- | --- |
+| [`apps/web`](apps/web) | The ai-startup marketing site, CLI docs, and search. |
 | [`examples/reference-app`](examples/reference-app) | The hand-built Next.js app that supplies the shared template. |
 | [`examples/custom-skills`](examples/custom-skills) | Optional in-chat skill authoring for internal workspaces using Eve and Vercel Blob. |
 | [`packages/cli`](packages/cli) | The `ai-startup` CLI: the feature catalog, the generator, the setup walkthrough, and the templates. |
@@ -60,8 +61,8 @@ pnpm typecheck && pnpm lint && pnpm build && pnpm test && pnpm format:check
 On a fresh checkout, the root `pnpm build` and `pnpm test` commands use
 offline placeholder values for the reference app. They write no environment
 files. If you set any required variable or add an app environment file, provide
-all five required settings listed below. Deployments and direct app builds
-always require a configured environment.
+all five required settings listed below. Direct builds and deployments of the reference
+app require its environment settings.
 
 To check one package:
 
@@ -123,6 +124,20 @@ checks the connection with `--wait` and asks before a possible Production
 release. Owner sign-up opens privately in your browser. See the
 [agent setup protocol](packages/cli/README.md#agent-setup-protocol).
 
+### Run the marketing site and docs
+
+From the repository root, run `pnpm --filter web dev` and open
+[localhost:3001](http://localhost:3001). The site needs no environment variables.
+Edit the homepage in [apps/web/app](apps/web/app). When CLI behavior changes,
+update the guides in [apps/web/public/docs](apps/web/public/docs) in the same
+pull request. Register new guides in [sections.ts](apps/web/app/docs/sections.ts)
+so they appear in navigation and search.
+
+Run `pnpm --filter web build` to build the site independently. For Vercel,
+select the Next.js preset, set the project root directory to `apps/web`, and
+keep the default install and build commands. The site uses the workspace
+lockfile and ships separately from CLI releases.
+
 ### Run the reference app
 
 To test the full flow, including Vercel setup, generate an app with the packed
@@ -140,7 +155,7 @@ explains each one, the schema, and the test suites. Then start it:
 pnpm --filter reference-app dev
 ```
 
-Open http://localhost:3000 for the package homepage. To try the dashboard,
+Open http://localhost:3000 for the sample product homepage. To try the dashboard,
 sign up at http://localhost:3000/sign-up and open `/dashboard`.
 Use a development database because `db:push` changes the schema directly.
 

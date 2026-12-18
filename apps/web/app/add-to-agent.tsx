@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import styles from "./hero.module.css";
 import { useCopy } from "./use-copy";
 
@@ -20,10 +19,10 @@ export function AddToAgent() {
 
   return (
     <>
-      <Button
+      <button
         type="button"
         onClick={copy}
-        className="h-11 gap-3 rounded-full pr-3.5 pl-2 text-[15px]"
+        className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-3 rounded-full border border-transparent bg-primary pr-3.5 pl-2 text-[15px] font-medium whitespace-nowrap text-primary-foreground transition-opacity select-none hover:opacity-80"
       >
         <span aria-hidden="true" className="flex shrink-0 -space-x-2">
           {[styles.claude, styles.openai, styles.cursor].map((mark) => (
@@ -52,7 +51,7 @@ export function AddToAgent() {
         ) : (
           <Copy aria-hidden="true" className="size-4 opacity-70" />
         )}
-      </Button>
+      </button>
       <span role="status" className="sr-only">
         {status === "copied" &&
           "Prompt copied. Paste it into your coding agent."}

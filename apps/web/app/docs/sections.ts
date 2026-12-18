@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const groups = [
-  { label: "", slugs: ["overview", "quick-start", "agents"] },
+  { label: "", slugs: ["overview", "quick-start", "workspaces", "agents"] },
   { label: "Reference", slugs: ["commands", "setup", "doctor"] },
   {
     label: "Project guides",
@@ -51,6 +51,7 @@ export const navigation: NavEntry[] = guides.map(({ href, title, group }) => ({
 // Route CLI names to their guides even when the page title uses plain language.
 const commands: Record<string, string[]> = {
   "/docs/quick-start": ["create"],
+  "/docs/workspaces": ["internal", "workspace", "owner"],
   "/docs/commands#command-help": ["help", "--help", "--version", "version"],
   "/docs/commands#list-options": ["list"],
   "/docs/setup": ["setup"],

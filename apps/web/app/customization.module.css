@@ -77,19 +77,6 @@
   }
 }
 
-@media (max-width: 520px) {
-  .command {
-    width: 100%;
-    min-height: 58px;
-    font-size: clamp(11px, 3.4vw, 12px);
-    gap: 6px;
-    padding: 6px 8px;
-  }
-  .command code {
-    flex: 1;
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .result {
     animation: appear 180ms ease-out;
