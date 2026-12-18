@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { integer, pgTable, text } from "drizzle-orm/pg-core";
 import type { Db } from "@/lib/db";
 import type { CallMeter } from "./meter";
+import { reserveUsage } from "./reservation.ts";
 
 // For pre-reservation development databases only. Keep this definition out
 // of the migration schema. Actual Eve events use nonnegative stream positions.
@@ -32,9 +33,7 @@ export function legacyCallMeter(
   return {
     async reserve(key, charge) {
       // A collision must reject the call, never reuse a previous charge.
-      await db
-        .insert(usage)
-        .values({ userId, sessionId, ...position(key), ...charge });
+      await reserveUsage(db, userId, sessionId, position(key), charge);
     },
     async settle(key, charge) {
       const { streamLine, streamIndex } = position(key);

@@ -566,21 +566,28 @@ test("a session no user started is not metered", async () => {
 });
 
 test("legacy usage settles a streamed call on its own row, separate from Eve events", async () => {
-  const { drizzle } = await import("drizzle-orm/pg-proxy");
+  const { drizzle } = await import("drizzle-orm/neon-http");
   const { legacyCallMeter, recordLegacyUsage } = await import(
     "../lib/billing/legacy-usage.ts"
   );
   const queries = [];
-  const db = drizzle(async (sql, params) => {
-    queries.push({ sql, params });
-    return { rows: [] };
+  const db = drizzle({
+    client: {
+      query(sql, params) {
+        queries.push({ sql, params });
+        return { rows: [{ ok: 1 }] };
+      },
+      transaction: async (batch) => batch,
+    },
   });
   const meter = legacyCallMeter(db, "owner", "session");
   const { model } = streamingModel();
   const result = streamText({ model: metered(model, meter), ...QUESTION });
   await result.consumeStream();
-  assert.equal(queries.length, 2);
-  const [reserve, settle] = queries;
+  assert.equal(queries.length, 3);
+  const [lock, reserve, settle] = queries;
+  assert.match(lock.sql, /pg_advisory_xact_lock/);
+  assert.deepEqual(lock.params, ["owner"]);
   assert.doesNotMatch(reserve.sql, /usage_key|settled|on conflict/);
   const [, line, index] = reserve.params;
   assert.ok(line < 0);
@@ -602,8 +609,92 @@ test("legacy usage settles a streamed call on its own row, separate from Eve eve
     outputTokens: 4,
   });
   assert.match(
-    queries[2].sql,
+    queries[3].sql,
     /on conflict .*stream_line.*stream_index.*do nothing/,
   );
-  assert.deepEqual(queries[2].params, ["session", 3, 0, null, "owner", 3, 4]);
+  assert.deepEqual(queries[3].params, ["session", 3, 0, null, "owner", 3, 4]);
+});
+
+// Exercise the generated app against the migrated PostgreSQL service in CI.
+// Use a dedicated opt-in URL so ordinary billing tests stay offline.
+test("concurrent sessions and scheduled turns share the monthly allowance", {
+  skip: !process.env.BILLING_TEST_DATABASE_URL,
+  timeout: 30_000,
+}, async (t) => {
+  const { Pool } = await import("pg");
+  const { drizzle } = await import("drizzle-orm/neon-http");
+  const { reserveUsage } = await import("../lib/billing/reservation.ts");
+  const pool = new Pool({
+    connectionString: process.env.BILLING_TEST_DATABASE_URL,
+  });
+  const user = crypto.randomUUID();
+  t.after(async () => {
+    try {
+      await pool.query('DELETE FROM "user" WHERE id = $1', [user]);
+    } finally {
+      await pool.end();
+    }
+  });
+  // Run Drizzle's Neon batch verbatim, one PostgreSQL connection per transaction.
+  const db = drizzle({
+    client: {
+      query: (text, values) => ({ text, values }),
+      async transaction(batch) {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          const results = [];
+          for (const query of batch) results.push(await client.query(query));
+          await client.query("COMMIT");
+          return results;
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+    },
+  });
+  await pool.query('INSERT INTO "user" (id, name, email) VALUES ($1, $2, $3)', [
+    user,
+    "Quota test",
+    `${user}@example.invalid`,
+  ]);
+  const reserve = (session, tokens) =>
+    reserveUsage(db, user, session, `call:${crypto.randomUUID()}`, {
+      inputTokens: tokens - 1,
+      outputTokens: 1,
+    });
+  await assert.rejects(reserve("no-plan", 1), /Insufficient monthly tokens/);
+  await pool.query(
+    "INSERT INTO subscription (user_id, plan, status) VALUES ($1, 'free', 'active')",
+    [user],
+  );
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, i) =>
+      reserve(`chat-${i}`, plans.free.monthlyTokens / 2),
+    ),
+  );
+  for (const result of attempts) {
+    if (result.status === "rejected")
+      assert.match(result.reason.message, /Insufficient monthly tokens/);
+  }
+  assert.equal(attempts.filter((r) => r.status === "fulfilled").length, 2);
+  await assert.rejects(reserve("scheduled", 1), /Insufficient monthly tokens/);
+  await pool.query(
+    "UPDATE agent_usage SET input_tokens = 0, settled = true WHERE user_id = $1",
+    [user],
+  );
+  await reserve("scheduled", plans.free.monthlyTokens - 2);
+  await assert.rejects(reserve("queued", 1), /Insufficient monthly tokens/);
+  await pool.query("UPDATE subscription SET plan = 'pro' WHERE user_id = $1", [
+    user,
+  ]);
+  await reserve("paid", 1);
+  await pool.query(
+    "UPDATE subscription SET status = 'canceled' WHERE user_id = $1",
+    [user],
+  );
+  await assert.rejects(reserve("downgraded", 1), /Insufficient monthly tokens/);
 });

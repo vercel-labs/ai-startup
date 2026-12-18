@@ -183,23 +183,25 @@ test("the CLI creates the tiers the template's plan table names", () => {
 /** `vercel api` prints a hint line before the JSON on the same stream. */
 const domainListing = (domains) =>
   `<claude-code-hint v="1" type="plugin" value="vercel@claude-plugins-official" />\n${JSON.stringify({ domains, pagination: { count: domains.length } })}`;
+const projectDomain = (listing) => parseProductionDomain(listing, "prj_demo");
 const domain = (name, extra = {}) => ({
   name,
   redirect: null,
   gitBranch: null,
   customEnvironmentId: null,
   verified: true,
+  projectId: "prj_demo",
   ...extra,
 });
 
 test("the webhook host is the project's production domain, known before any deploy", () => {
   // A never-deployed project on a team with its own default suffix.
   assert.equal(
-    parseProductionDomain(domainListing([domain("my-startup.example.com")])),
+    projectDomain(domainListing([domain("my-startup.example.com")])),
     "my-startup.example.com",
   );
   assert.equal(
-    parseProductionDomain(
+    projectDomain(
       domainListing([
         domain("my-startup-git-dev.vercel.app", { gitBranch: "dev" }),
         domain("www.example.com", { redirect: "example.com" }),
@@ -213,7 +215,7 @@ test("the webhook host is the project's production domain, known before any depl
     "a custom production domain wins; redirects, branches, environments, and unverified domains never do",
   );
   assert.equal(
-    parseProductionDomain(
+    projectDomain(
       domainListing([
         domain("my-startup-git-dev.vercel.app", { gitBranch: "dev" }),
         domain("my-startup.vercel.app"),
@@ -221,6 +223,22 @@ test("the webhook host is the project's production domain, known before any depl
     ),
     "my-startup.vercel.app",
   );
-  assert.equal(parseProductionDomain(domainListing([])), null);
-  assert.equal(parseProductionDomain("Error: Not authorized"), null);
+  assert.equal(projectDomain(domainListing([])), null);
+  assert.equal(projectDomain("Error: Not authorized"), null);
+});
+
+test("Stripe setup requires a verified hostname for the linked project", () => {
+  const collision = domain("demo.vercel.app", { projectId: "prj_other" });
+  const invalid = [
+    collision,
+    domain("unverified.example.com", { verified: undefined }),
+    domain("unknown.example.com", { projectId: undefined }),
+    domain("app.example.com@other.example.com"),
+    domain("app.example.com/path"),
+  ];
+  assert.equal(projectDomain(domainListing(invalid)), null);
+  assert.equal(
+    projectDomain(domainListing([collision, domain("demo-123.vercel.app")])),
+    "demo-123.vercel.app",
+  );
 });

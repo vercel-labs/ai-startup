@@ -373,6 +373,10 @@ test("chat failures explain the next step without displaying raw errors", async 
     "This team uses billing test mode. private data",
   );
   assert.match(testMode, /AI Gateway.*live billing/);
+  assert.match(
+    replyFailure("Insufficient monthly tokens for this model call."),
+    /shorter chat.*Billing/,
+  );
   assert.doesNotMatch(testMode, /private data|retry/);
 });
 

@@ -13,6 +13,7 @@ import { getDb } from "@/lib/db";
 import { developmentSchema } from "@/lib/db/development";
 import { agentUsage } from "@/lib/db/schema/billing";
 import { legacyCallMeter, recordLegacyUsage } from "./legacy-usage";
+import { reserveUsage } from "./reservation";
 
 // Meters the session's model calls through agent/agent.ts's model. A call's
 // row holds its reservation until the provider reports usage.
@@ -24,15 +25,7 @@ export function callMeter(userId: string, sessionId: string): CallMeter {
           callKey,
           charge,
         );
-      await getDb()
-        .insert(agentUsage)
-        .values({
-          userId,
-          sessionId,
-          usageKey: `call:${callKey}`,
-          ...charge,
-          settled: false,
-        });
+      await reserveUsage(getDb(), userId, sessionId, `call:${callKey}`, charge);
     },
     async settle(callKey, charge) {
       if ((await developmentSchema()).legacyUsage)
@@ -45,6 +38,7 @@ export function callMeter(userId: string, sessionId: string): CallMeter {
         .set({ ...charge, settled: true })
         .where(
           and(
+            eq(agentUsage.userId, userId),
             eq(agentUsage.sessionId, sessionId),
             eq(agentUsage.usageKey, `call:${callKey}`),
           ),
