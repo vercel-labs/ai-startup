@@ -1049,8 +1049,53 @@ esac`,
     });
     return { ...result, report: JSON.parse(result.stdout) };
   };
-  return { target, cwd, execute, calls: () => readFileSync(calls, "utf8") };
+  return {
+    target,
+    cwd,
+    directory,
+    execute,
+    calls: () => readFileSync(calls, "utf8"),
+  };
 }
+
+test("unattended setup never registers a guessed Stripe webhook when domain lookup fails", {
+  skip: process.platform === "win32",
+}, () => {
+  const f = recoveryFixture({
+    commands: `"env ls") echo '{"envs":[{"key":"DATABASE_URL"},{"key":"STRIPE_SECRET_KEY"}]}';;
+      "api /v9/projects/prj_demo/domains") exit 1;;`,
+    probe: "process.exit(0)",
+  });
+  const metadata = join(f.target, ".ai-startup.json");
+  const state = JSON.parse(readFileSync(metadata, "utf8"));
+  state.features.push("billing");
+  writeFileSync(metadata, JSON.stringify(state));
+  writeFileSync(
+    join(f.target, ".env.local"),
+    "DATABASE_URL=postgres://localhost/demo\nSTRIPE_SECRET_KEY=sk_test_fixtureonly\nSTRIPE_WEBHOOK_SECRET=whsec_localfixture\nBETTER_AUTH_SECRET=local-value\n",
+  );
+  const stripe = join(f.directory, "stripe");
+  writeFileSync(
+    stripe,
+    `#!/bin/sh
+echo "stripe $@" >> "${join(f.cwd, "calls")}"
+case "$1" in
+  --version|version) echo stripe;;
+  prices) echo '{"data":[{"id":"price_test"}]}';;
+  *) exit 1;;
+esac
+`,
+  );
+  chmodSync(stripe, 0o755);
+  const result = f.execute();
+  assert.equal(result.status, 1, result.output);
+  assert.match(
+    result.output,
+    /Could not verify the linked project's production domain/,
+  );
+  assert.match(f.calls(), /api .*prj_demo\/domains/);
+  assert.doesNotMatch(f.calls(), /webhook_endpoints create|^deploy/m);
+});
 
 test("failure and unrecognized output on env ls never trigger an install or a write", () => {
   for (const command of [

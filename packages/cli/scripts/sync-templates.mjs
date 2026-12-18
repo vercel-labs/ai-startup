@@ -122,6 +122,7 @@ const FEATURE_FILES = {
     "lib/billing/model.ts",
     "lib/billing/plans.ts",
     "lib/billing/portal.ts",
+    "lib/billing/reservation.ts",
     "lib/billing/stripe.ts",
     "lib/billing/subscription.ts",
     "lib/billing/usage.ts",

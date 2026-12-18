@@ -2481,38 +2481,20 @@ async function stepStripeWebhook(
     record(context, `${id}:hosted`, "Hosted webhook endpoint", "already");
     return;
   }
-  // The domain exists from the moment the project is created, so the endpoint
-  // can be registered before the first deployment. Stripe accepts a URL that is
-  // not yet live. Only when the lookup fails is the user asked; the
-  // `<project>.vercel.app` guess is a default to confirm, not a fact.
+  // Project names are not globally unique. Only send events to a verified
+  // production domain returned for this project, even in unattended setup.
   const domain = await withProgress(
     "Looking up the production domain",
     productionDomain(context.cwd, context.link),
   );
-  let origin: string;
-  if (domain) {
-    origin = `https://${domain}`;
-    log(`Production domain of the linked project: ${domain}`);
-  } else {
-    if (context.agent)
-      throw new SetupError(
-        "Verify the production domain in Vercel before registering a Stripe endpoint.",
-      );
-    const fallback = `https://${context.link.projectName ?? "your-app"}.vercel.app`;
-    const answer = context.assumeYes
-      ? fallback
-      : await text({
-          message: "Public URL of the deployed app",
-          placeholder: fallback,
-          hint: "could not read the project's domains; the production origin Stripe should send events to",
-          validate: (value) =>
-            /^https:\/\/[^/\s]+$/.test(value.trim() || fallback)
-              ? undefined
-              : "An https:// origin without a path.",
-        });
-    origin = answer.trim() || fallback;
+  if (!domain) {
+    record(context, `${id}:hosted`, "Hosted webhook endpoint", "failed");
+    throw new SetupError(
+      "Could not verify the linked project's production domain. Check Vercel project access and Domains, then rerun setup. No Stripe endpoint was created.",
+    );
   }
-  const url = `${origin.replace(/\/$/, "")}${WEBHOOK_PATH}`;
+  log(`Production domain of the linked project: ${domain}`);
+  const url = `https://${domain}${WEBHOOK_PATH}`;
   const argv = webhookEndpointArgv(url);
   log(`Registers the hosted endpoint at ${url}.`);
   printCommand(formatCommand("stripe", argv));
