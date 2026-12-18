@@ -45,12 +45,15 @@ export function DocsPage({ guide }: { guide: Guide }) {
             if (code.data?.meta === "builder") return <AddExample />;
             return <Command text={value.value.trimEnd()} />;
           },
-          a: ({ children, href = "" }) =>
-            href.startsWith("/") ? (
-              <Link href={href}>{children}</Link>
+          a: ({ children, href = "" }) => {
+            // The same Markdown links must work in GitHub's file viewer.
+            const url = href.replace(/^([a-z-]+)\.md(?=#|$)/, "/docs/$1");
+            return url.startsWith("/") ? (
+              <Link href={url}>{children}</Link>
             ) : (
-              <a href={href}>{children}</a>
-            ),
+              <a href={url}>{children}</a>
+            );
+          },
           table: ({ children }) => (
             <div className={styles.table}>
               <table>{children}</table>

@@ -26,7 +26,10 @@ test("the standalone site serves the CLI homepage, guides and search", async (t)
   for (const file of await readdir("public/docs")) {
     if (!file.endsWith(".md")) continue;
     const slug = file.slice(0, -3);
-    await get(slug === "overview" ? "/docs" : `/docs/${slug}`);
+    const page = await get(slug === "overview" ? "/docs" : `/docs/${slug}`);
+    const html = await page.text();
+    assert.match(html, /href="\/docs\/workspaces"/);
+    assert.doesNotMatch(html, /href="[a-z-]+\.md[#"']/);
     const markdown = await (await get(`/docs/${file}`)).text();
     assert.equal(markdown, await readFile(`public/docs/${file}`, "utf8"));
   }

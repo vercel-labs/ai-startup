@@ -1,8 +1,6 @@
 # Commands
 
-Run `npx ai-startup` in a new directory to start the wizard. Inside a generated project, the same command opens the project menu.
-
-> **Release preview.** Run `npx ai-startup@latest --help` to see which commands and flags your release supports.
+Run `npx ai-startup` from the parent directory to start the wizard. Inside a generated project, the same command opens the project menu.
 
 ## Command help
 
@@ -32,14 +30,18 @@ npx ai-startup create my-startup --features blog --integrations github --dry-run
 
 | Option | Description |
 | --- | --- |
+| `--mode <mode>` | Choose `internal` for a private workspace or `subscription` for a public product with Stripe |
+| `--json --summary` | Preview file counts, skills, approvals, and setup steps |
 | `--dir <path>` | Set the destination directory |
 | `-n`, `--name <name>` | Set the package name |
 | `--title <title>` | Set the app’s display name |
 | `--package-manager <pm>` | Choose npm, pnpm, yarn, or bun |
 | `--connect-name <name>` | Set the name in Vercel Connect IDs |
 | `--no-integrations` | Skip per-user integrations |
-| `--git`, `--no-git` | Initialize or skip a Git repository |
+| `--git`, `--no-git` | Initialize or skip a local Git repository |
 | `--setup`, `--no-setup` | Run or skip guided Vercel setup |
+
+Specify a mode in scripts. With `--yes` and no mode, the CLI keeps its original defaults, which leave billing optional. An explicit feature list skips the mode question. Use `--mode subscription` to require Stripe or `--mode internal` to exclude billing and the blog.
 
 ## Create and add
 
@@ -47,9 +49,9 @@ Both commands accept comma-separated IDs. Repeat a selection flag to include mor
 
 | Option | Description |
 | --- | --- |
-| `--features <ids>` | Include [optional features](/docs/features) |
-| `--integrations <ids>` | Add [per-user connections](/docs/connections) |
-| `--eve <ids>` | Install [Eve items](/docs/eve) |
+| `--features <ids>` | Include [optional features](features.md) |
+| `--integrations <ids>` | Add [per-user connections](connections.md) |
+| `--eve <ids>` | Install [Eve items](eve.md) |
 | `--all-features` | Include every optional feature |
 | `--all-integrations` | Include every built-in integration |
 | `--install`, `--no-install` | Control dependency installation. Eve items require installation |
@@ -57,7 +59,7 @@ Both commands accept comma-separated IDs. Repeat a selection flag to include mor
 | `--json` | Print the proposed changes as JSON |
 | `-y`, `--yes` | Apply without prompts |
 
-For an existing app, use `add --dir <path>` to select the project and `add --pages <paths>` to [create pages](/docs/pages).
+For an existing app, use `add --dir <path>` to select the project and `add --pages <paths>` to [create pages](pages.md).
 
 ## List options
 
@@ -73,4 +75,4 @@ Append `--json` to either command to get a machine-readable catalog.
 
 ## Setup and diagnostics
 
-See [Vercel setup](/docs/setup) for service configuration and [Diagnostics](/docs/doctor) for project checks. Use `setup --dry-run --json` to preview the steps without running them.
+See [Vercel setup](setup.md) for service configuration and [Diagnostics](doctor.md) for project checks. Use `setup --dry-run --json` to preview the steps without running them.
