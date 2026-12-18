@@ -243,78 +243,144 @@
     }
   }
 }
+.views {
+  display: none;
+}
+
 @media (max-width: 840px) {
   .demo {
     max-width: 540px;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
+    margin-top: 52px;
+    grid-template-columns: 1fr;
+    align-items: stretch;
+    position: relative;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 18px 54px -16px #0002;
   }
-  .workspace {
-    grid-area: 1 / 1 / 2 / 3;
+  .demo::before,
+  .demo::after {
+    content: "";
+    position: absolute;
+    inset: -10px 4% 100%;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    pointer-events: none;
   }
-  .signup,
-  .billing {
+  .demo::before {
+    inset: -19px 8% calc(100% + 9px);
+    opacity: 0.65;
+  }
+  .views {
+    display: flex;
+    justify-content: space-evenly;
+    z-index: 2;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .views label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 48px;
+    padding-inline: 2cqw;
+    cursor: pointer;
+    font-size: clamp(12px, 3.2cqw, 14px);
+    font-weight: 500;
+  }
+  .views label:hover,
+  .views label:has(:checked) {
+    color: var(--ds-gray-1000);
+  }
+  .views label:has(:checked) {
+    box-shadow: 0 2px currentColor;
+  }
+  .views label:has(:focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+    border-radius: 8px;
+  }
+  .demo > :is(.workspace, .signup, .billing) {
+    grid-area: 2 / 1;
+    display: grid;
+    align-content: center;
     margin: 0;
     padding: 0;
+    border: none;
+    box-shadow: none;
+    background: none;
+    visibility: hidden;
+  }
+  .views:has([value="signup"]:checked) ~ .signup,
+  .views:has([value="workspace"]:checked) ~ .workspace,
+  .views:has([value="billing"]:checked) ~ .billing {
+    visibility: visible;
+  }
+  .demo .bar {
+    display: none;
   }
   .signupForm,
   .invoice {
-    padding-inline: 12px;
-  }
-  .invoice {
-    height: 190px;
+    width: min(100%, 350px);
+    margin-inline: auto;
+    padding: 20px;
+    font-size: 14px;
   }
   .signupForm {
-    min-height: 190px;
+    gap: 8px;
   }
-  .meter,
-  .invoice .row:nth-child(3) {
-    display: none;
+  .signupForm h3 {
+    font-size: 20px;
+    margin-bottom: 8px;
   }
-  .invoice strong {
-    font-size: 23px;
-  }
-}
-@container (max-width: 380px) {
-  .workspace .bar {
-    padding-inline: 10px;
+  .signupForm p,
+  .row span {
     font-size: 12px;
   }
+  .field,
+  .createAccount,
+  .manage {
+    font-size: 13px;
+    padding: 7px 12px;
+    border-radius: 8px;
+  }
+  .invoice {
+    height: auto;
+  }
+  .row:first-child {
+    font-size: 20px;
+  }
+  .invoice strong {
+    font-size: 32px;
+  }
+}
+
+@container (max-width: 420px) {
+  .prompt {
+    max-width: min(90%, 25ch);
+    text-wrap: balance;
+  }
+}
+
+@container (max-width: 380px) {
   .chat {
     font-size: 13px;
   }
   .read,
   .write,
   .composer {
-    font-size: 11px;
+    font-size: 12px;
   }
-  .bar {
-    font-size: 9px;
-  }
-  .signupForm,
-  .invoice {
-    padding-inline: 8px;
-  }
-  .invoice {
-    height: 172px;
-  }
-  .signupForm {
-    min-height: 172px;
-    gap: 4px;
-  }
-  .field,
-  .manage,
-  .createAccount,
-  .signupForm p {
-    font-size: 10px;
-  }
-  .row:first-child {
-    font-size: 13px;
+  .chat svg {
+    flex-shrink: 0;
   }
 }
 
-@container (max-width: 300px) {
-  .manage {
-    font-size: 9px;
+@container (max-width: 320px) {
+  .views svg {
+    display: none;
   }
 }

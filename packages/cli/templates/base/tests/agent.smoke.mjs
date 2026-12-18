@@ -24,7 +24,7 @@ test(`${dev ? "development" : "production"} Next/EVE integration fails closed wi
     assert.deepEqual(await response.json(), { ok: true, status: "ready" });
     assert.equal(response.headers.get("cache-control"), "no-store");
   });
-  await t.test("homepage serves the package or generated app", async () => {
+  await t.test("product and workspace homepages", async () => {
     const response = await request("/");
     if (existsSync(new URL("../lib/workspace/access.ts", import.meta.url))) {
       assert.equal(response.status, 307);
@@ -44,12 +44,6 @@ test(`${dev ? "development" : "production"} Next/EVE integration fails closed wi
     }
     assert.equal(response.status, 200);
     const html = await response.text();
-    if (existsSync(new URL("../app/(labs)/page.tsx", import.meta.url))) {
-      assert.match(html, /npx ai-startup/);
-      assert.doesNotMatch(html, /href="\/(example|sign-up|pricing)"/);
-      assert.equal((await request("/example")).status, 404);
-      return;
-    }
     assert.match(html, /One AI agent/);
     assert.match(html, /across your apps/);
     assert.match(html, /href="\/sign-up"/);

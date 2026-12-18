@@ -54,7 +54,7 @@ into Postgres, so those chats will no longer appear in the sidebar.
 pnpm --filter reference-app dev
 ```
 
-Open http://localhost:3000 for the ai-startup CLI homepage. Visit
+Open http://localhost:3000 for the sample product homepage. Visit
 http://localhost:3000/sign-up to create an account or `/sign-in` to sign in.
 Better Auth stores sessions in Neon. `app/dashboard/layout.tsx` and the private APIs validate them server-side,
 and `/sign-in` and `/sign-up` send an already signed-in visitor to `/dashboard/agent`.
@@ -62,9 +62,8 @@ and `/sign-in` and `/sign-up` send an already signed-in visitor to `/dashboard/a
 delivery are not configured. Auth forms require JavaScript and wait for hydration
 before submitting.
 
-The package site lives in `app/(labs)/`. Template sync excludes it so
-generated apps serve their own marketing page at `/`.
-The product, pricing, and blog pages share the layout in `app/(marketing)/`. The sign-in and
+The ai-startup package site and docs live in [apps/web](../../apps/web).
+The sample homepage, product, pricing, and blog pages share the layout in `app/(marketing)/`. The sign-in and
 sign-up forms live in `app/(auth)/`. Everything under `app/dashboard/` renders full-bleed inside the shadcn `dashboard-01`
 sidebar layout from `app/dashboard/layout.tsx`. `/dashboard` itself redirects to
 `/dashboard/agent`. The sidebar's account menu shows the signed-in user from the

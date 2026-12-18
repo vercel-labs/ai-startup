@@ -1,7 +1,6 @@
 "use client";
 
 import { CheckIcon, CopyIcon, XIcon } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useCopy } from "./use-copy";
 
 export function CopyCommand({
@@ -20,17 +19,15 @@ export function CopyCommand({
   }[status];
 
   return (
-    <Button
+    <button
       type="button"
-      variant={showCommand ? "outline" : "ghost"}
-      size={showCommand ? "default" : "icon"}
       onClick={copy}
       aria-label={showCommand ? `Copy ${command}` : message}
       title={message}
       className={
         showCommand
-          ? "h-11 cursor-pointer gap-2 rounded-full px-3.5 font-normal"
-          : "cursor-pointer text-muted-foreground"
+          ? "inline-flex h-11 cursor-pointer items-center gap-2 rounded-full border bg-background px-3.5 text-sm whitespace-nowrap transition-colors select-none hover:bg-muted dark:border-input dark:bg-input/30 dark:hover:bg-input/50"
+          : "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       }
     >
       {showCommand && (
@@ -42,13 +39,14 @@ export function CopyCommand({
         </>
       )}
       <Icon
+        size={16}
         aria-hidden="true"
         className={showCommand ? "ml-1 text-muted-foreground" : undefined}
       />
       <span role="status" className="sr-only">
         {status !== "idle" && message}
       </span>
-    </Button>
+    </button>
   );
 }
 

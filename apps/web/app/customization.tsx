@@ -3,7 +3,6 @@
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { IntegrationIcon } from "@/components/integration-icon";
-import { integrationIds, integrations } from "@/lib/integrations";
 import { BrowserDemo } from "./browser-demo";
 import { CopyCommand } from "./cli-preview";
 import styles from "./customization.module.css";
@@ -76,10 +75,17 @@ function BlogDemo() {
   );
 }
 
+const builtInConnections = [
+  { id: "vercel", name: "Vercel" },
+  { id: "notion", name: "Notion" },
+  { id: "github", name: "GitHub" },
+  { id: "google", name: "Google" },
+];
+
 const services = [
-  ...integrationIds.map((id) => ({
+  ...builtInConnections.map(({ id, name }) => ({
     id,
-    name: integrations[id].name,
+    name,
     args: id,
     builtIn: true,
   })),
