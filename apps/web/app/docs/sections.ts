@@ -47,34 +47,3 @@ export const navigation: NavEntry[] = guides.map(({ href, title, group }) => ({
   title,
   group,
 }));
-
-// Route CLI names to their guides even when the page title uses plain language.
-const commands: Record<string, string[]> = {
-  "/docs/quick-start": ["create"],
-  "/docs/workspaces": ["internal", "workspace", "owner"],
-  "/docs/commands#command-help": ["help", "--help", "--version", "version"],
-  "/docs/commands#list-options": ["list"],
-  "/docs/setup": ["setup"],
-  "/docs/doctor": ["doctor"],
-  "/docs/add": ["add"],
-  "/docs/pages": ["add pages", "add page"],
-  "/docs/features": ["add features"],
-  "/docs/connections": ["add connections"],
-  "/docs/eve": ["list --registry", "--registry"],
-};
-
-// Index each section separately so a search opens at the matching example.
-export const searchIndex = guides.flatMap(
-  ({ href, markdown, title, headings }) =>
-    markdown.split(/^## /m).map((section, index) => {
-      const heading = headings[index - 1];
-      const url = heading ? `${href}#${heading.id}` : href;
-      return {
-        href: url,
-        commands: commands[url] ?? [],
-        label: heading?.label ?? title,
-        guide: heading ? title : "",
-        text: section.toLowerCase().replace(/\s+/g, " "),
-      };
-    }),
-);
