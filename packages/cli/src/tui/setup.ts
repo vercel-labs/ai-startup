@@ -233,28 +233,21 @@ function commandRows(command: string, size: number) {
   return lines.map((part, index) => `${rail}${index ? "   " : " "}${part}`);
 }
 
-// Keep the project and the Production warning visible even on a small terminal.
+// A single glyph stays solid even when the terminal adds space between rows.
 export function vercelRows(
   title: string,
   project: string,
   size: number,
   detail?: string,
 ) {
-  const large = size >= 50 && unicodeEnabled;
-  const logo = ["    ◢◣", "   ◢██◣", "  ◢████◣", " ◢██████◣", "◢████████◣"];
-  const space = large ? size - 12 : size;
-  const lines = [
-    ...wrapPlain(!large && unicodeEnabled ? `▲ ${title}` : title, space).map(
-      bold,
-    ),
-    ...wrapPlain(project, space),
-    ...(detail ? ["", ...wrapPlain(detail, space)] : []),
-  ];
-  if (!large) return lines;
-  if (lines.length < 4) lines.unshift("");
-  return Array.from({ length: Math.max(lines.length, logo.length) }, (_, i) =>
-    (pad(logo[i] ?? "", 12) + (lines[i] ?? "")).trimEnd(),
-  );
+  const heading = unicodeEnabled ? `▲ ${title}` : title;
+  const named = bold(heading) + dim("  /  ") + project;
+  const rows =
+    width(named) <= size
+      ? [named]
+      : [...wrapPlain(heading, size).map(bold), ...wrapPlain(project, size)];
+  if (detail) rows.push("", ...wrapPlain(detail, size));
+  return rows;
 }
 
 function factRows(facts: Row[], size: number, label: (key: string) => string) {

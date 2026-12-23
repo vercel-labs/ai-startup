@@ -153,8 +153,13 @@ export async function doctorCommand(args: ParsedArgs) {
         issue ?? "No root mismatch detected",
       );
       if (await ask("Refresh .env.local from Vercel Development?")) {
-        if (!(await syncDevelopment(root, link)))
-          report("Environment pull", "fail", "Kept .env.local unchanged");
+        const result = await syncDevelopment(root, link);
+        if ("issue" in result)
+          report(
+            "Environment pull",
+            "fail",
+            `Kept .env.local unchanged. ${result.issue}`,
+          );
         else info("Updated .env.local");
       }
     }

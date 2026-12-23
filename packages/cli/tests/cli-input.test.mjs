@@ -1177,16 +1177,113 @@ test("failure and unrecognized output on env ls never trigger an install or a wr
   }
 });
 
-test("a failed or empty environment pull preserves the original file and blocks SQL", () => {
-  for (const command of [
-    'echo "DATABASE_URL=broken" > "$3"; exit 1',
-    'echo "# empty" > "$3"',
+test("setup waits for a listed Neon URL and its token before applying SQL once", () => {
+  const f = recoveryFixture({
+    commands: `"env pull")
+      if [ ! -f first ]; then
+        touch first
+        echo VERCEL_OIDC_TOKEN=early-token > "$3"
+      elif [ ! -f second ]; then
+        touch second
+        echo DATABASE_URL=postgres://owner@demo.neon.tech/app > "$3"
+      else
+        echo DATABASE_URL=postgres://owner@demo.neon.tech/app > "$3"
+        echo VERCEL_OIDC_TOKEN=fresh-token >> "$3"
+      fi;;`,
+    probe:
+      'import {existsSync} from "node:fs"; process.exit(existsSync("done")?0:3)',
+    push: "touch done",
+    deploy: false,
+  });
+  const file = join(f.target, ".env.local");
+  writeFileSync(file, "BETTER_AUTH_SECRET=local-value\n");
+  const result = f.execute();
+  assert.equal(result.status, 0, result.output);
+  assert.equal(f.calls().match(/env pull/g)?.length, 3);
+  assert.equal(f.calls().match(/run db:push/g)?.length, 1);
+  assert.doesNotMatch(f.calls(), /install neon/);
+  const saved = readFileSync(file, "utf8");
+  assert.match(saved, /VERCEL_OIDC_TOKEN=fresh-token/);
+  assert.match(saved, /BETTER_AUTH_SECRET=local-value/);
+  assert.doesNotMatch(result.output, /early-token|fresh-token|local-value/);
+});
+
+test("a retry discards the partial file from a transport failure", () => {
+  const f = recoveryFixture({
+    commands: `"env pull")
+      if [ ! -f first ]; then
+        touch first
+        echo DATABASE_URL=postgres://localhost/partial > "$3"
+        echo ECONNRESET >&2
+        exit 1
+      fi
+      [ ! -e "$3" ] || exit 1
+      echo DATABASE_URL=postgres://localhost/fresh > "$3";;`,
+    probe: "process.exit(0)",
+    deploy: false,
+  });
+  const result = f.execute();
+  assert.equal(result.status, 0, result.output);
+  assert.equal(f.calls().match(/env pull/g)?.length, 2);
+  assert.match(
+    readFileSync(join(f.target, ".env.local"), "utf8"),
+    /localhost\/fresh/,
+  );
+});
+
+test("a local edit or relink during a pull stops setup before SQL", () => {
+  for (const [edit, reason] of [
+    ["echo CUSTOM=changed >> .env.local", /\.env\.local changed/],
+    [
+      `echo '{"projectId":"prj_other","orgId":"team_demo"}' > .vercel/project.json`,
+      /link changed/,
+    ],
+  ]) {
+    const f = recoveryFixture({
+      commands: `"env pull") echo DATABASE_URL=postgres://localhost/new > "$3"; ${edit};;`,
+    });
+    const file = join(f.target, ".env.local");
+    const before = readFileSync(file, "utf8");
+    const result = f.execute();
+    assert.equal(result.status, 1);
+    assert.match(
+      result.report.outcomes.find((s) => s.id === "env-pull").detail,
+      reason,
+    );
+    assert.equal(
+      readFileSync(file, "utf8"),
+      before + (edit.includes("CUSTOM") ? "CUSTOM=changed\n" : ""),
+    );
+    assert.doesNotMatch(f.calls(), /db:push|deploy/);
+  }
+});
+
+test("a failed environment pull preserves the original file and blocks SQL", () => {
+  for (const [command, reason, attempts] of [
+    [
+      'echo "DATABASE_URL=broken" > "$3"; echo "private-value" >&2; exit 1',
+      /vercel env pull.*exit 1/i,
+      1,
+    ],
+    ["echo ECONNRESET >&2; exit 130", /cancelled/, 1],
+    ['echo "DATABASE_URL=private-value" > "$3"', /not a valid Postgres URL/, 1],
+    ['echo "# empty" > "$3"', /empty/i, 4],
+    [
+      'echo "VERCEL_OIDC_TOKEN=private-value" > "$3"',
+      /DATABASE_URL missing/,
+      4,
+    ],
   ]) {
     const f = recoveryFixture({ commands: `"env pull") ${command};;` });
     const file = join(f.target, ".env.local");
     const original = readFileSync(file, "utf8");
     const r = f.execute();
     assert.equal(r.status, 1);
+    assert.match(
+      r.report.outcomes.find((s) => s.id === "env-pull").detail,
+      reason,
+    );
+    assert.equal(f.calls().match(/env pull/g)?.length, attempts);
     assert.equal(readFileSync(file, "utf8"), original);
     assert.deepEqual(
       r.report.outcomes
@@ -1195,7 +1292,7 @@ test("a failed or empty environment pull preserves the original file and blocks 
       ["db-push", "deploy"],
     );
     assert.doesNotMatch(f.calls(), /db:push|deploy/);
-    assert.doesNotMatch(r.output, /local-value/);
+    assert.doesNotMatch(r.output, /local-value|private-value/);
     assert.deepEqual(
       readdirSync(f.target).filter((name) =>
         name.startsWith(".env.ai-startup-"),

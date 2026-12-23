@@ -363,6 +363,7 @@ export function pullEnv(
   link: ProjectLink | null,
   environment: string,
   destination: string,
+  timeoutMs: number,
 ): Promise<RunResult> {
   return run(
     "vercel",
@@ -375,7 +376,7 @@ export function pullEnv(
       "--yes",
       ...scopeArgs(link),
     ],
-    { cwd, timeoutMs: 120_000 },
+    { cwd, timeoutMs },
   );
 }
 

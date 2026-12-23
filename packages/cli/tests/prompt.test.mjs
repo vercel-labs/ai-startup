@@ -735,7 +735,7 @@ test("deployment uses the linked project, keeps the Production warning, and asks
     progress: { review: setup, active: "deploy", outcomes: [] },
     step: {
       title: "Deploy to Vercel",
-      deployProject: "demo-abcd",
+      deployProject: "demo-workspace-abcd",
       detail:
         "The first deploy may go to Production.\nLater deploys create previews.",
       command: "vercel deploy --scope team_demo",
@@ -750,15 +750,21 @@ test("deployment uses the linked project, keeps the Production warning, and asks
   const [summary, , detail] = frames(wide.drawn).map((rows) => rows.join("\n"));
   assert.match(
     summary,
-    /◢◣ +Deploy to Vercel[\s\S]*demo-abcd[\s\S]*Production/,
+    /▲ Deploy to Vercel +\/ +demo-workspace-abcd[\s\S]*Production/,
   );
   assert.match(summary, /▌ Deploy +Skip +Stop here[\s\S]*D command/);
-  assert.doesNotMatch(summary, /vercel deploy|Run this step|of \d+ complete/);
+  assert.doesNotMatch(
+    summary,
+    /[◢◣█]|vercel deploy|Run this step|of \d+ complete/,
+  );
   assert.match(detail, /vercel deploy --scope team_demo/);
   const small = await drive(() => stepAction(action), ["enter"], 40, 16);
   assert.equal(small.value, "run");
   const [first] = frames(small.drawn);
-  assert.match(first.join("\n"), /▲ Deploy to Vercel[\s\S]*Production/);
+  assert.match(
+    first.join("\n"),
+    /▲ Deploy to Vercel *\n +demo-workspace-abcd[\s\S]*Production/,
+  );
   assert.ok(first.length < 16 && first.every((line) => width(line) <= 40));
 });
 

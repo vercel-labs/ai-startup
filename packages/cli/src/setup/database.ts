@@ -23,10 +23,17 @@ export function databaseIssue(
   env: Env,
   supportsOidc = true,
 ): string | undefined {
+  return validateDatabaseSettings(env, supportsOidc)?.issue;
+}
+
+export function validateDatabaseSettings(
+  env: Env,
+  supportsOidc = true,
+): { issue: string; retryable?: boolean } | undefined {
   // Keep the two connection strings together, as in the generated getEnv().
   const prefix = env.APP_DATABASE_URL ? "APP_" : "";
   const pooled = `${prefix}DATABASE_URL`;
-  if (!env[pooled]) return "DATABASE_URL missing";
+  if (!env[pooled]) return { issue: "DATABASE_URL missing", retryable: true };
   for (const key of [pooled, `${pooled}_UNPOOLED`]) {
     const value = env[key];
     if (value === undefined) continue;
@@ -36,12 +43,17 @@ export function databaseIssue(
       !["postgres:", "postgresql:"].includes(url.protocol) ||
       !url.hostname
     )
-      return `${key} is not a valid Postgres URL`;
+      return { issue: `${key} is not a valid Postgres URL` };
     if (url.hostname.toLowerCase().endsWith(".neon.tech") && !url.password) {
       if (!supportsOidc)
-        return `${key} requires a password in this older app. Use APP_DATABASE_URL or update the app for Neon OIDC.`;
+        return {
+          issue: `${key} requires a password in this older app. Use APP_DATABASE_URL or update the app for Neon OIDC.`,
+        };
       if (!env.VERCEL_OIDC_TOKEN)
-        return `${key} needs Vercel OIDC. Pull the Development environment from the linked Vercel project and retry.`;
+        return {
+          issue: `${key} needs Vercel OIDC. Pull the Development environment from the linked Vercel project and retry.`,
+          retryable: true,
+        };
     }
   }
   const main = URL.parse(env[pooled] ?? "");
@@ -54,7 +66,10 @@ export function databaseIssue(
       (main.hostname.endsWith(".neon.tech") &&
         endpoint(main) !== endpoint(direct))
     ) {
-      return "The pooled and direct URLs must point to the same development database.";
+      return {
+        issue:
+          "The pooled and direct URLs must point to the same development database.",
+      };
     }
   }
 }

@@ -1151,21 +1151,21 @@ async function stepPullEnv(context: StepContext): Promise<void> {
     false,
     display(context, "env-pull"),
   );
-  const count = await syncDevelopment(context.cwd, context.link);
-  if (!count) {
-    progress.stop(
-      "Could not verify the pull. Kept .env.local unchanged.",
-      "failure",
-    );
+  const result = await syncDevelopment(context.cwd, context.link, (seconds) =>
+    progress.update(`Retrying the Vercel Development pull in ${seconds}s`),
+  );
+  if ("issue" in result) {
+    progress.stop(`Kept .env.local unchanged. ${result.issue}`, "failure");
     record(
       context,
       "env-pull",
       "Pull environment variables",
       "failed",
-      "Check Vercel Development variables",
+      result.issue,
     );
     return;
   }
+  const { count } = result;
   progress.stop(`Pulled ${count} variables into .env.local`);
   const source = `${count} variables from Vercel Development. This can include other project integrations. Local secrets preserved.`;
   record(context, "env-pull", "Pull environment variables", "done", source);
@@ -1266,8 +1266,19 @@ async function stepDbPush(
       )
     ) {
       checking.update("Refreshing Development credentials");
-      if (await syncDevelopment(context.cwd, context.link))
-        result = await probeDatabase(context.cwd, readLocalEnv(context.cwd));
+      const refresh = await syncDevelopment(context.cwd, context.link);
+      if ("issue" in refresh) {
+        checking.stop(refresh.issue, "failure");
+        record(
+          context,
+          "db-push",
+          "Apply database schema",
+          "failed",
+          refresh.issue,
+        );
+        return;
+      }
+      result = await probeDatabase(context.cwd, readLocalEnv(context.cwd));
     }
     initialSchema = result === "empty";
     if (["auth", "error", "unavailable"].includes(result)) {

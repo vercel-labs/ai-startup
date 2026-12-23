@@ -148,6 +148,18 @@ export function run(
   });
 }
 
+export function transientReadFailure(result: RunResult) {
+  return (
+    !result.cancelled &&
+    !result.missing &&
+    result.code !== 0 &&
+    (result.code === 124 ||
+      /ECONNRESET|EAI_AGAIN|ETIMEDOUT|HTTP (?:408|50[0234])\b/i.test(
+        result.stderr,
+      ))
+  );
+}
+
 // Only callers that perform a read use this wrapper. A timeout on a write
 // says nothing about whether the provider received it.
 export async function readVercel(
@@ -157,17 +169,7 @@ export async function readVercel(
 ) {
   for (let attempt = 0; ; attempt++) {
     const result = await run("vercel", argv, { cwd, timeoutMs });
-    if (
-      attempt === 2 ||
-      result.cancelled ||
-      result.missing ||
-      result.code === 0 ||
-      (result.code !== 124 &&
-        !/ECONNRESET|EAI_AGAIN|ETIMEDOUT|HTTP (?:408|50[0234])\b/i.test(
-          result.stderr,
-        ))
-    )
-      return result;
+    if (attempt === 2 || !transientReadFailure(result)) return result;
     await wait(500 * 2 ** attempt);
   }
 }
