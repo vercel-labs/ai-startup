@@ -102,7 +102,9 @@ Supply a server-only `AI_GATEWAY_API_KEY` or valid linked-project
 `VERCEL_OIDC_TOKEN`. Restart the app and sign in: `/dashboard` redirects to
 `/dashboard/agent`, which renders `components/agent-chat.tsx`, built from the vendored
 AI Elements components. The sidebar lists recent chats by last activity. Each
-chat has a URL, and reopening it replays the Eve stream from the start. Model
+chat has a URL. The sidebar loads history in pages, and reopening a chat reuses
+its recent transcript when available. Internal workspaces can attach photos and
+PDFs; subscription chats accept text only. Model
 calls incur usage charges. No automatic clone, `eve init`, Sandbox provisioning, or
 extra service is required for basic chat.
 
@@ -111,9 +113,9 @@ extra service is required for basic chat.
   scope, how to find connection tools with `eve__search` and call them with
   `eve__tool` without prompting sign-ins for services the user did not name,
   and its use of the isolated `/workspace`.
-- `agent/agent.ts`: `defineAgent` with `google/gemini-2.5-flash`, metered per call by
-  `lib/billing/model.ts` (see Billing below), `reasoning: "medium"`, and a Gateway fallback
-  model, both on AI Gateway's free tier.
+- `lib/agent/chat-models.json`: sets the model picker and the order for **Auto**.
+  In `automatic`, the first model is primary and the rest are Gateway fallbacks.
+  `agent/agent.ts` uses this order and meters model calls in the subscription app.
 - `agent/connections/integrations.ts`: one dynamic resolver that, on each turn,
   reads the signed-in user's Connect statuses and registers an MCP connection only
   for the integrations they have connected. See Integrations below.
@@ -362,3 +364,13 @@ also answers on its branch alias and production domain, so all of them are trust
 `/api/auth`; add any hostname Vercel does not report to `BETTER_AUTH_TRUSTED_ORIGINS`. Deployment Protection and app auth are
 separate. Remote configuration is unchanged; deployment and live usage remain
 separate from local verification.
+
+From the repository root, run the generated app browser checks for both modes:
+
+```sh
+pnpm --filter ai-startup build
+CHAT_TEST_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/postgres pnpm test:assistant:browser
+```
+
+Use disposable loopback Postgres and Playwright Chromium, or set
+`CHAT_TEST_BROWSER` to a local Chromium executable. The suite uses a stub model.

@@ -10,6 +10,33 @@ permissions:
   contents: read
 
 jobs:
+  assistant-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm --filter reference-app --filter ai-startup... install --frozen-lockfile
+      - run: pnpm --filter ai-startup build
+      - run: pnpm --filter reference-app exec playwright install --with-deps chromium
+      - run: pnpm test:assistant:browser
+        env:
+          CHAT_TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/postgres
+
   portable:
     strategy:
       fail-fast: false

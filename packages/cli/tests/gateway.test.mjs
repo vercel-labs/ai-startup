@@ -1,4 +1,4 @@
-// The AI Gateway check reads the models from the generated agent, the
+// The AI Gateway check reads the models from the shared configuration, the
 // credential from .env.local, and the verdicts from the annotated catalog.
 // These tests pin all three, and the request, without an AI Gateway account.
 
@@ -32,6 +32,7 @@ const {
 
 const scratch = mkdtempSync(join(tmpdir(), "ai-startup-gateway-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
+const configPath = "lib/agent/chat-models.json";
 
 function app(files) {
   const root = mkdtempSync(join(scratch, "app-"));
@@ -46,6 +47,10 @@ test("reads the primary model and the gateway fallbacks from the generated agent
   const root = app({
     "agent/agent.ts": readFileSync(
       join(cliRoot, "templates/base/agent/agent.ts"),
+      "utf8",
+    ),
+    [configPath]: readFileSync(
+      join(cliRoot, "templates/base", configPath),
       "utf8",
     ),
   });
@@ -238,11 +243,9 @@ test("free-tier picks follow the preference order and only use callable models",
   assert.equal(pickModels(["zai/glm-4.7", "zai/glm-4.6"]), null);
 });
 
-test("switching models rewrites the generated agent's model and fallbacks only", () => {
-  const source = readFileSync(
-    join(cliRoot, "templates/base/agent/agent.ts"),
-    "utf8",
-  );
+test("switching models can still rewrite literals in an older generated app", () => {
+  const source =
+    'defineAgent({ model: "primary/model", modelOptions: { providerOptions: { gateway: { models: ["fallback/one"] } } } })';
   const next = rewriteAgentModels(source, "zai/glm-4.7", ["openai/gpt-5-mini"]);
   assert.deepEqual(agentModels(next), ["zai/glm-4.7", "openai/gpt-5-mini"]);
   // Everything but the two model settings is untouched.
@@ -258,4 +261,27 @@ test("switching models rewrites the generated agent's model and fallbacks only",
     ),
     null,
   );
+});
+
+test("switching Auto in a new app updates the shared config without editing agent source", async () => {
+  const { writeAgentModels } = await import("../src/setup/gateway.ts");
+  const agent = readFileSync(
+    join(cliRoot, "templates/base/agent/agent.ts"),
+    "utf8",
+  );
+  const root = app({
+    "agent/agent.ts": agent,
+    [configPath]: readFileSync(
+      join(cliRoot, "templates/base", configPath),
+      "utf8",
+    ),
+  });
+  assert.ok(
+    writeAgentModels(root, "openai/gpt-4.1-mini", ["meta/llama-4-maverick"]),
+  );
+  assert.deepEqual(readAgentModels(root), [
+    "openai/gpt-4.1-mini",
+    "meta/llama-4-maverick",
+  ]);
+  assert.equal(readFileSync(join(root, "agent/agent.ts"), "utf8"), agent);
 });

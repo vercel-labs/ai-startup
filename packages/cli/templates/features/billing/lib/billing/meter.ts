@@ -55,7 +55,7 @@ export interface CallMeter {
 }
 
 // A provider reports a call's tokens only when its stream finishes, so a call
-// the user stops reports nothing. The request itself bounds the cost: a token
+// the user stops reports nothing. For text prompts, the request bounds the cost: a token
 // always covers at least one byte, so the serialized prompt and tool schemas
 // hold more bytes than the call has input tokens, and output is clamped.
 export function reservationFor(request: unknown): CallCharge {
@@ -141,6 +141,16 @@ async function reserve(
   meter: CallMeter,
   params: CallParams,
 ): Promise<Reservation> {
+  // Providers decode attachments before measuring input. Their encoded
+  // size does not bound the token cost, so do not dispatch a metered file.
+  if (
+    params.prompt.some(
+      (message) =>
+        message.role === "user" &&
+        message.content.some((part) => part.type !== "text"),
+    )
+  )
+    throw new Error("Attachments are not supported in metered model calls.");
   const charge = reservationFor({
     prompt: params.prompt,
     tools: params.tools ?? [],

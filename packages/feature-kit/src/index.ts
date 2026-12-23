@@ -22,12 +22,14 @@ export type Anchor =
   | "landing-sections"
   | "dashboard-gate"
   | "agent-admission"
+  | "agent-message-admission"
   | "schedule-admission"
   | "agent-model"
   | "db-tables";
 
 export const ANCHORS: readonly Anchor[] = [
   "agent-admission",
+  "agent-message-admission",
   "agent-model",
   "app-scripts",
   "bot-protection",

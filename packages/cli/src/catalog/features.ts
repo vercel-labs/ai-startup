@@ -514,11 +514,19 @@ STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_"),`,
       // anything that would start a model call is refused.
       anchor: "agent-admission",
       kind: "append",
-      content: `if (request.method !== "GET") {
+      content: `if (request.method === "POST" && sessionId && (!action || action === "compact")) {
   const denial = await agentAdmission(session.user.id);
   if (denial) throw new ForbiddenError(denial);
 }`,
       imports: [{ from: "@/lib/billing/usage", named: ["agentAdmission"] }],
+    },
+    {
+      anchor: "agent-message-admission",
+      kind: "append",
+      content: `if (auth && !eve.sessionId) {
+  const denial = await agentAdmission(auth.principalId);
+  if (denial) throw new ForbiddenError(denial);
+}`,
     },
     {
       anchor: "schedule-admission",

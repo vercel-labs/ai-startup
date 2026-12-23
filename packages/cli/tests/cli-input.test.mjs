@@ -1322,9 +1322,16 @@ test("repeated setup verifies a successful deployment and never submits it twice
     "api /v13/deployments/app.vercel.app") echo '{"projectId":"prj_demo","readyState":"READY","target":"production"}';;
     "env ls") echo '{"envs":[{"key":"DATABASE_URL"},{"key":"BETTER_AUTH_SECRET"}]}';;
     "deploy --dry") echo '{"files":[{"path":"package.json"}]}';;
-    "deploy --scope") echo "https://app.vercel.app";;`,
+    "deploy --scope") echo "https://app.vercel.app";;
+    "curl /api/health/assistant")
+      if [ -f migrated ]; then
+        echo '{"ready":true,"database":"ready","gateway":"ready"}'
+      else
+        echo '{"ready":false,"database":"missing","gateway":"ready"}'
+      fi;;`,
   });
   for (const status of ["done", "already"]) {
+    if (status === "already") writeFileSync(join(f.target, "migrated"), "");
     const r = f.execute([
       "setup",
       "demo",
@@ -1334,6 +1341,12 @@ test("repeated setup verifies a successful deployment and never submits it twice
     const deployment = r.report.outcomes.find((step) => step.id === "deploy");
     assert.equal(deployment?.target, "production", r.output);
     assert.equal(deployment?.detail, "https://app.vercel.app");
+    assert.deepEqual(
+      r.report.assistant.deployed,
+      status === "done"
+        ? { status: "blocked", database: "missing", gateway: "ready" }
+        : { status: "ready", database: "ready", gateway: "ready" },
+    );
     assert.equal(r.status, 0, r.output);
     assert.equal(
       r.report.outcomes.find((step) => step.id === "deploy").status,
@@ -3027,10 +3040,13 @@ test("interactive dry run browses one card at a time and makes no service calls 
   assert.equal(existsSync(join(cwd, "called")), false);
   assert.deepEqual(inspect(), before);
 
-  const agent = join(target, "agent/agent.ts");
+  const models = join(target, "lib/agent/chat-models.json");
   writeFileSync(
-    agent,
-    readFileSync(agent, "utf8").replace("openai/gpt-5-mini", "custom/other"),
+    models,
+    readFileSync(models, "utf8").replaceAll(
+      "openai/gpt-5-mini",
+      "custom/other",
+    ),
   );
   const custom = run(
     ["\r", `${"\r".repeat(4)}q`],

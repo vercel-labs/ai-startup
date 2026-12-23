@@ -1,19 +1,7 @@
 import { defineAgent } from "eve";
-import { assistantModel } from "@/lib/agent/model";
+import { assistantModel, configuredModels } from "@/lib/agent/model";
 
-// Both are on AI Gateway's free tier, so a new team's assistant answers
-// before anyone buys credits. Each supports tool calling. A team with credits
-// can switch to a larger model here.
-const selection = {
-  model: "google/gemini-2.5-flash",
-  modelOptions: {
-    providerOptions: {
-      gateway: {
-        models: ["openai/gpt-5-mini"],
-      },
-    },
-  },
-};
+const selection = configuredModels();
 
 export default defineAgent({
   // Wrappers are composed by the generator. Edit freely; keep the sentinels if

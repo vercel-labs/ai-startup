@@ -1,0 +1,16 @@
+{
+  "default": "auto",
+  "automatic": [
+    {
+      "id": "google/gemini-2.5-flash",
+      "name": "Gemini 2.5 Flash",
+      "inputs": ["image", "pdf"]
+    },
+    {
+      "id": "openai/gpt-5-mini",
+      "name": "GPT-5 mini",
+      "inputs": ["image", "pdf"]
+    }
+  ],
+  "additional": []
+}
