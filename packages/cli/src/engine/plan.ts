@@ -222,6 +222,7 @@ export const ANCHOR_FILES: Record<Anchor, string> = {
   "landing-sections": "app/(marketing)/page.tsx",
   "dashboard-gate": "app/dashboard/layout.tsx",
   "agent-admission": "agent/channels/eve.ts",
+  "agent-message-admission": "agent/channels/eve.ts",
   "schedule-admission": "agent/schedules/tasks.ts",
   "agent-model": "agent/agent.ts",
   "db-tables": "drizzle.config.ts",

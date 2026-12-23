@@ -27,7 +27,9 @@ export function requestFailure(error: unknown) {
   if (unavailable) return `${unavailable} Start a new chat.`;
   switch (error.code) {
     case "chat_index_failed":
-      return "The assistant accepted your message, but chat history could not be saved. Check the result before repeating the request.";
+      return "The assistant accepted your message, but chat history could not be saved. Recover this chat to open the original reply.";
+    case "attachment_budget":
+      return "These attachments need more tokens than you have left this month. Remove files or check Billing.";
     case "plan_required":
       return "Choose a plan at /plans before using the assistant.";
     case "quota_exceeded":

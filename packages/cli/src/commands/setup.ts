@@ -90,6 +90,16 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
   const waiting = outcomes.find((step) => step.status === "waiting");
   const internal = state.features.includes("internal");
   const paused = outcomes.some((step) => step.status === "stopped");
+  const schema = outcomes.find((step) => step.id === "db-push");
+  const gateway = outcomes.find((step) => step.id === "gateway-models");
+  const deployment = outcomes.find((step) => step.id === "deploy");
+  const localAssistant =
+    gateway?.status === "failed" || schema?.status === "failed"
+      ? "blocked"
+      : (schema?.status === "done" || schema?.status === "already") &&
+          gateway?.status === "done"
+        ? "ready"
+        : "unverified";
   const status = () => {
     if (incomplete) return "failed";
     if (waiting)
@@ -117,6 +127,10 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
       root,
       projectName: state.projectName,
       dryRun,
+      assistant:
+        dryRun || !state.features.includes("eve-agent")
+          ? undefined
+          : { local: localAssistant, deployed: deployment?.readiness },
       outcomes,
     });
   }
@@ -135,6 +149,12 @@ export async function setupCommand(args: ParsedArgs): Promise<number> {
   if (!dryRun && internal && !agent)
     log(
       `For a new workspace, run ${state.packageManager} run workspace:owner from the project directory to invite the owner.`,
+    );
+  if (!dryRun && !agent && gateway)
+    log(
+      localAssistant === "ready"
+        ? "Local assistant ready."
+        : "Local assistant access unverified. Run doctor to check it.",
     );
   outro(dryRun ? "Setup preview finished." : "Setup finished.");
   return 0;

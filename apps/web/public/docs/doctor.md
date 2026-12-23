@@ -14,6 +14,12 @@ npx ai-startup doctor --json
 
 A failed required check returns exit code `1`. Review the reported issue before continuing.
 
+For assistant apps, setup and doctor report local and deployed readiness separately.
+A deployment can be reachable while its database schema is missing or its primary
+model is blocked in AI Gateway. Apply the migrations to the deployed database or
+check Gateway access, then run doctor again. Older apps without the readiness
+route report deployed assistant access as unverified.
+
 ## Review repairs
 
 ```bash

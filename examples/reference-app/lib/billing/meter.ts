@@ -2,6 +2,7 @@
 // which does not resolve extensionless TypeScript specifiers.
 import { randomUUID } from "node:crypto";
 import type { LanguageModelMiddleware } from "ai";
+import { MAX_OUTPUT_TOKENS } from "../agent/upload-budget.ts";
 import { QUOTA_EXCEEDED_MESSAGE, type Quota } from "./entitlement.ts";
 
 export interface MeterDeps {
@@ -40,7 +41,7 @@ export async function meterModelCall({
 // The most a model call may write. eve picks its own cap (32,768 by default)
 // and has no setting for it, so every call is clamped to this here. A call cut
 // off before the provider reports usage is charged as if it wrote all of it.
-export const MAX_OUTPUT_TOKENS = 8_192;
+export { MAX_OUTPUT_TOKENS };
 
 export interface CallCharge {
   readonly inputTokens: number;

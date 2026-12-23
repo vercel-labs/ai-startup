@@ -410,7 +410,22 @@ export function planAdd(
       ? changes.read(entry.file, "")
       : changes.read(entry.file);
     const source = current.replaceAll("\r\n", "\n");
-    const region = findRegions(source).get(entry.anchor);
+    const regions = findRegions(source);
+    const region = regions.get(entry.anchor);
+    // Older generated channels have one quota hook. Keep its admission check
+    // when adding billing, while reserving the first-send hook for newer apps.
+    const legacyChannel =
+      entry.file === "agent/channels/eve.ts" &&
+      !regions.has("agent-message-admission") &&
+      source.includes(
+        'const sessionId = new URL(request.url).pathname.split("/")[4];',
+      );
+    if (legacyChannel && entry.anchor === "agent-message-admission") {
+      const budget = "lib/agent/upload-budget.ts";
+      if (!existsSync(projectPath(root, budget)))
+        changes.create(budget, readFileSync(join(catalog.base.root, budget)));
+      continue;
+    }
     if (!region && optional) {
       const routes =
         entry.anchor === "nav"
@@ -442,10 +457,17 @@ export function planAdd(
       throw new ResolveError(
         `${entry.file} has a missing or edited "${entry.anchor}" section. Restore the generated section and keep custom code outside its markers.`,
       );
+    const body =
+      legacyChannel && entry.anchor === "agent-admission"
+        ? entry.body.replace(
+            'sessionId && (!action || action === "compact")',
+            "!/\\/(cancel|end|clear|reset)$/.test(new URL(request.url).pathname)",
+          )
+        : entry.body;
     const result = applyRegion(
       source,
       entry.anchor,
-      entry.body,
+      body,
       newImports(previous?.imports ?? [], entry.imports),
     );
     changes.update(

@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import type { ChatCursor } from "./chat-history.ts";
 
 // Next and Eve are separate processes. Share just the ownership index on
 // disk, never the transcript. Keep SQLite out of the production runtime.
@@ -9,7 +10,7 @@ export function chatIndex(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS chats (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS recent ON chats(owner,updated DESC);`);
+    CREATE INDEX IF NOT EXISTS recent_cursor ON chats(owner,updated DESC,id DESC);`);
   return {
     owns(userId: string, id: string) {
       return Boolean(
@@ -18,13 +19,18 @@ export function chatIndex(db: DatabaseSync) {
           .get(id, userId),
       );
     },
-    recent(userId: string, offset: number, limit: number) {
+    recent(userId: string, cursor: ChatCursor | null, limit: number) {
+      const before = cursor ? new Date(cursor.updatedAt).getTime() : null;
       return db
         .prepare(
-          "SELECT id,title FROM chats WHERE owner=? ORDER BY updated DESC,rowid DESC LIMIT ? OFFSET ?",
+          "SELECT id,title,updated FROM chats WHERE owner=? AND (? IS NULL OR (updated,id) < (?,?)) ORDER BY updated DESC,id DESC LIMIT ?",
         )
-        .all(userId, limit, offset)
-        .map((row) => ({ id: String(row.id), title: String(row.title) }));
+        .all(userId, before, before, cursor?.id ?? "", limit)
+        .map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          updatedAt: new Date(Number(row.updated)).toISOString(),
+        }));
     },
     record(userId: string, id: string, title: string) {
       db.prepare(

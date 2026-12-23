@@ -16,6 +16,11 @@ import {
   which,
 } from "../setup/process.ts";
 import { lockSetup, Progress, SetupError } from "../setup/progress.ts";
+import {
+  hostedReadiness,
+  hostedReadinessDetail,
+  localGateway,
+} from "../setup/readiness.ts";
 import { readLocalEnv } from "../setup/stripe.ts";
 import {
   deploymentReady,
@@ -180,6 +185,23 @@ export async function doctorCommand(args: ParsedArgs) {
           "This older starter has no read-only schema check",
         );
     }
+    if (state.features.includes("eve-agent")) {
+      const gateway = await localGateway(root);
+      report(
+        "Local assistant · AI Gateway",
+        gateway.status === "ready"
+          ? "pass"
+          : gateway.status === "blocked"
+            ? "fail"
+            : "warning",
+        gateway.status === "ready"
+          ? "Primary model access verified"
+          : gateway.status === "blocked"
+            ? "Check model access and billing in AI Gateway"
+            : (("reason" in gateway ? gateway.reason : undefined) ??
+              "Model access unverified"),
+      );
+    }
     const deployed = progress.data.deployment;
     if (deployed && linked && link) {
       const ready = await deploymentReady(root, link, deployed);
@@ -188,6 +210,18 @@ export async function doctorCommand(args: ParsedArgs) {
         ready ? "pass" : "fail",
         ready ? "Ready" : "Check the previous deployment in Vercel",
       );
+      if (ready && state.features.includes("eve-agent")) {
+        const assistant = await hostedReadiness(root, link, deployed);
+        report(
+          "Deployed assistant",
+          assistant.status === "ready"
+            ? "pass"
+            : assistant.status === "blocked"
+              ? "fail"
+              : "warning",
+          hostedReadinessDetail(assistant),
+        );
+      }
     } else if (state.features.includes("deploy"))
       report("Deployment", "warning", "No verified deployment recorded");
     for (const id of progress.data.pending) {

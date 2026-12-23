@@ -321,15 +321,16 @@ test("local chat history preserves ownership, pagination and delivery order", as
   chats.touch("bob", "one");
   assert.equal(chats.owns("alice", "one"), true);
   assert.equal(chats.owns("bob", "one"), false);
-  assert.deepEqual(chats.recent("bob", 0, 10), []);
-  assert.deepEqual(chats.recent("alice", 0, 1), [
-    { id: "two", title: "Recent" },
-  ]);
-  assert.deepEqual(chats.recent("alice", 1, 1), [
-    { id: "one", title: "Original" },
-  ]);
+  assert.deepEqual(chats.recent("bob", null, 10), []);
+  const [head] = chats.recent("alice", null, 1);
+  assert.equal(head.id, "two");
+  chats.record("alice", "three", "Newer during pagination");
+  assert.deepEqual(
+    chats.recent("alice", head, 1).map(({ id, title }) => ({ id, title })),
+    [{ id: "one", title: "Original" }],
+  );
   chats.touch("alice", "one");
-  assert.equal(chats.recent("alice", 0, 1)[0].id, "one");
+  assert.equal(chats.recent("alice", null, 1)[0].id, "one");
 });
 
 test("chat failures explain the next step without displaying raw errors", async (t) => {
@@ -529,4 +530,72 @@ test("exact or overlapping searches reuse signatures and move on to execution", 
     fetchPage,
   ]);
   assert.equal(fresh.tools.length, 2);
+});
+
+test("inline attachments respect the subscription budget even below the upload size cap", async () => {
+  const { chatModel, uploadProblem } = await import(
+    "../lib/agent/chat-models.ts"
+  );
+  const model = chatModel("auto");
+  const file = { type: "application/pdf", size: 32 * 1024 };
+  assert.equal(uploadProblem([file], model), undefined);
+  assert.match(uploadProblem([file], model, 50_000), /more tokens/);
+  assert.equal(uploadProblem([file], model, 100_000), undefined);
+});
+
+test("chat admits only enabled models, supported inline formats and bounded uploads", async () => {
+  const { chatInput } = await import("../lib/agent/chat-input.ts");
+  const { maxUploadBytes, uploadProblem, chatModel } = await import(
+    "../lib/agent/chat-models.ts"
+  );
+  const model = chatModel("auto");
+  const pdf = {
+    type: "file",
+    mediaType: "application/pdf",
+    data: "data:application/pdf;base64,JVBERi0=",
+  };
+  assert.deepEqual(chatInput("auto", [pdf]), [
+    { type: "application/pdf", size: 5 },
+  ]);
+  assert.throws(() => chatInput("unknown/paid", "hello"), { status: 400 });
+  assert.throws(
+    () => chatInput("auto", [{ ...pdf, data: "https://example.org/test.pdf" }]),
+    { status: 415 },
+  );
+  assert.throws(
+    () =>
+      chatInput("auto", [{ ...pdf, data: "data:application/pdf;base64,Zm9v" }]),
+    { status: 415 },
+  );
+  assert.throws(() => chatInput("auto", Array(5).fill(pdf)), { status: 415 });
+  assert.ok(
+    uploadProblem(
+      [
+        { type: "image/png", size: maxUploadBytes },
+        { type: "image/jpeg", size: 1 },
+      ],
+      model,
+    ),
+  );
+});
+
+test("a text-only model omits unsupported files from earlier turns", async (t) => {
+  const { inputMiddleware } = await import("../lib/agent/chat-input.ts");
+  const { chatModels } = await import("../lib/agent/chat-models.ts");
+  const id = "example/text";
+  chatModels.push({ id, name: "Text", mediaTypes: [] });
+  t.after(() => chatModels.pop());
+  const text = { type: "text", text: "Take a note" };
+  const params = {
+    prompt: [
+      {
+        role: "user",
+        content: [text, { type: "file", mediaType: "application/pdf" }],
+      },
+    ],
+  };
+  const result = await inputMiddleware(id).transformParams({ params });
+  assert.deepEqual(result.prompt[0].content[0], text);
+  assert.equal(result.prompt[0].content[1].type, "text");
+  assert.throws(() => inputMiddleware("unknown/paid"));
 });

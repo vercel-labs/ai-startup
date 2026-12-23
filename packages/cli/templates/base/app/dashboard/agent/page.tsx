@@ -5,6 +5,7 @@ import { AgentChat } from "@/components/agent-chat";
 import { SiteHeader } from "@/components/site-header";
 import { scheduleExamples } from "@/lib/agent/schedule-display";
 import { getAuth } from "@/lib/auth";
+import { envSchema } from "@/lib/env";
 
 export const metadata: Metadata = { title: "Assistant" };
 
@@ -42,6 +43,8 @@ export default async function AgentPage({
       <div className="flex h-[calc(100svh-var(--header-height))] min-h-0 flex-col p-4 md:h-[calc(100svh-var(--header-height)-1rem)] md:p-6">
         <AgentChat
           key={JSON.stringify([session.user.id, sessionId, preset, skillName])}
+          accountId={session.user.id}
+          billing={Object.hasOwn(envSchema.shape, "STRIPE_SECRET_KEY")}
           sessionId={sessionId}
           initialDraft={
             sessionId

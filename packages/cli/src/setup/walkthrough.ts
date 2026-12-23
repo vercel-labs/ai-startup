@@ -84,6 +84,11 @@ import {
   readAgentModels,
   writeAgentModels,
 } from "./gateway.ts";
+import {
+  type HostedReadiness,
+  hostedReadiness,
+  hostedReadinessDetail,
+} from "./readiness.ts";
 import { connectGitHubDeployments } from "./github.ts";
 import { repositoryRoot, runSchemaPush, runVercelInteractive } from "./link.ts";
 import {
@@ -169,6 +174,7 @@ export interface StepOutcome {
   warning?: string;
   target?: "production" | "preview" | "unknown";
   deployOnPush?: string;
+  readiness?: HostedReadiness;
 }
 
 export interface ProjectState {
@@ -1554,9 +1560,7 @@ async function resolveBlockedAssistant(
       record(context, id, title, "failed", detail);
       return;
     }
-    success(
-      `agent/agent.ts now uses ${[pick.model, ...pick.fallbacks].join(", ")}`,
-    );
+    success(`Auto now uses ${[pick.model, ...pick.fallbacks].join(", ")}`);
   }
 
   if (fix === "buy") {
@@ -1630,7 +1634,7 @@ async function stepGatewayModels(
         : "Check model access without generating tokens.",
       facts: models.length
         ? models.map((model, i) => [i ? "Fallback" : "Primary", model] as const)
-        : [["Models", "From agent/agent.ts"]],
+        : [["Models", "From the agent configuration"]],
     });
     record(context, id, title, "skipped");
     return;
@@ -1641,7 +1645,7 @@ async function stepGatewayModels(
   const credential = gatewayCredential(context.cwd);
   if (attempt === 0 && !compact)
     log(
-      `Asks AI Gateway whether this team can use ${models.length > 0 ? models.join(", ") : "the models in agent/agent.ts"}. It reads the credential from .env.local, does not print it, and charges nothing.`,
+      `Asks AI Gateway whether this team can use ${models.length > 0 ? models.join(", ") : "the configured models"}. It reads the credential from .env.local, does not print it, and charges nothing.`,
     );
   if (context.dryRun) {
     if (freeTier) log(tierHint);
@@ -1650,7 +1654,7 @@ async function stepGatewayModels(
   }
   if (models.length === 0) {
     skipped(
-      "Skipped: agent/agent.ts does not name its model as a string.",
+      "Skipped: Could not read the automatic model configuration.",
       `Compare it against ${FREE_TIER_MODELS_URL} yourself.`,
     );
     record(context, id, title, "skipped", "model not readable");
@@ -1734,7 +1738,7 @@ async function stepGatewayModels(
       id,
       title,
       "done",
-      `Primary ${primary.id} available. Unavailable fallbacks: ${blockedFallbacks.map(describeVerdict).join(", ")}. Choose available fallbacks in agent/agent.ts or review AI Gateway access.`,
+      `Primary ${primary.id} available. Unavailable fallbacks: ${blockedFallbacks.map(describeVerdict).join(", ")}. Choose available fallbacks or review AI Gateway access.`,
     );
     const outcome = context.outcomes.at(-1);
     if (outcome) {
@@ -2995,6 +2999,17 @@ async function stepUploadEnv(context: StepContext): Promise<void> {
   record(context, "env-upload", "Store deployment secrets", "done");
 }
 
+async function reportHostedAssistant(context: StepContext, host: string) {
+  if (!context.link || !context.plan?.some(({ id }) => id === "gateway-models"))
+    return;
+  const readiness = await hostedReadiness(context.cwd, context.link, host);
+  const outcome = context.outcomes.at(-1);
+  if (outcome) outcome.readiness = readiness;
+  const detail = hostedReadinessDetail(readiness);
+  if (readiness.status === "ready") success("Deployed assistant ready", detail);
+  else warn("Deployment exists; assistant is not verified ready", detail);
+}
+
 async function stepDeploy(context: StepContext): Promise<void> {
   const panel = display(context, "deploy");
   const previous = context.progress?.data.deployment;
@@ -3014,6 +3029,7 @@ async function stepDeploy(context: StepContext): Promise<void> {
       );
       const outcome = context.outcomes.at(-1);
       if (outcome) outcome.target = target;
+      await reportHostedAssistant(context, previous);
       return;
     }
     context.progress?.start("deploy");
@@ -3196,6 +3212,7 @@ async function stepDeploy(context: StepContext): Promise<void> {
   record(context, "deploy", "Deploy to Vercel", "done", url);
   const outcome = context.outcomes.at(-1);
   if (outcome) outcome.target = target;
+  await reportHostedAssistant(context, host);
 }
 
 /* -------------------------------------------------------------------------- */
