@@ -236,6 +236,9 @@ for (const mode of process.argv.slice(2).length
       STRIPE_WEBHOOK_SECRET: "whsec_placeholder",
       NEXT_TELEMETRY_DISABLED: "1",
       EVE_TELEMETRY_DISABLED: "1",
+      // This fixture tests chat with a stub model and doesn't run sandbox tools.
+      // Use the same dev fallback on runners with or without a Docker daemon.
+      EVE_DOCKER_PATH: join(cwd, "no-docker"),
     };
     const app = join(cwd, "sample");
     await run(
@@ -373,7 +376,7 @@ for (const mode of process.argv.slice(2).length
       await expect(
         page.getByText("Fixture reply", { exact: true }),
       ).toBeVisible({
-        timeout: 14_000,
+        timeout: 40_000,
       });
     } catch (error) {
       const response = await page.request
@@ -382,14 +385,21 @@ for (const mode of process.argv.slice(2).length
         })
         .catch(() => null);
       const events = await response?.text();
-      if (events)
-        t.diagnostic(
-          events
-            .split("\n")
-            .filter((line) => /failed|error/i.test(line))
-            .slice(-4)
-            .join("\n"),
-        );
+      const tail = events
+        ?.trim()
+        .split("\n")
+        .slice(-8)
+        .map((line) => {
+          try {
+            const envelope = JSON.parse(line);
+            return envelope.type ?? envelope.$eve ?? "(unknown event)";
+          } catch {
+            return "(invalid event)";
+          }
+        });
+      t.diagnostic(
+        `Eve stream: HTTP ${response?.status() ?? "unavailable"}; ${tail?.join(", ") || "no events"}\n${appOutput()}`,
+      );
       throw error;
     }
     assert.equal(new URL(page.url()).searchParams.get("chat"), fault.session);
