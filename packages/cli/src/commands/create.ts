@@ -52,7 +52,7 @@ import {
 } from "../setup/walkthrough.ts";
 import { bold } from "../tui/ansi.ts";
 import { pickIntegrations } from "../tui/integrations.ts";
-import type { Row } from "../tui/layout.ts";
+import type { CreateStage, Row } from "../tui/layout.ts";
 import {
   failure,
   info,
@@ -200,12 +200,25 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     throw new ArgError("--mode must be internal or subscription.");
   const featureFlag = flagList(args, "features");
   const allFeatures = flagBool(args, "all-features");
+  let destinationInput = args.positional[0] ?? flagString(args, "dir");
+  const noIntegrations = flagBool(args, "no-integrations") === true;
+  const allIntegrations = flagBool(args, "all-integrations") === true;
+  const integrationFlag = flagList(args, "integrations");
+  const askMode = interactive && !modeFlag && !featureFlag && !allFeatures;
+  const askIntegrations =
+    interactive && !noIntegrations && !allIntegrations && !integrationFlag;
+  const flow: CreateStage[] = [];
+  if (askMode) flow.push("Mode");
+  if (interactive && destinationInput === undefined) flow.push("Project");
+  if (askIntegrations) flow.push("Integrations");
+  flow.push("Review");
   // Preserve the original noninteractive defaults for scripts without a mode.
   const mode =
     modeFlag ??
-    (interactive && !featureFlag && !allFeatures
+    (askMode
       ? await select({
           stage: "Mode",
+          flow,
           message: "What are you building?",
           options: [
             {
@@ -222,7 +235,6 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
         })
       : undefined);
 
-  let destinationInput = args.positional[0] ?? flagString(args, "dir");
   if (destinationInput === undefined) {
     if (!interactive) {
       failure(
@@ -233,6 +245,7 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
     }
     destinationInput = await text({
       stage: "Project",
+      flow,
       message: "Project directory",
       hint: "Choose an empty folder or create a new one.",
       placeholder: mode === "internal" ? "./my-workspace" : "./my-startup",
@@ -313,15 +326,14 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
 
   let selectedConnections: string[];
   const eve = new Set(flagList(args, "eve"));
-  const integrationFlag = flagList(args, "integrations");
-  if (flagBool(args, "no-integrations") === true) {
+  if (noIntegrations) {
     selectedConnections = [];
-  } else if (flagBool(args, "all-integrations") === true) {
+  } else if (allIntegrations) {
     selectedConnections = [...connectionIds];
   } else if (integrationFlag) {
     selectedConnections = integrationFlag;
   } else if (interactive) {
-    const picked = await pickIntegrations();
+    const picked = await pickIntegrations(undefined, flow);
     selectedConnections = picked.connections;
     for (const id of picked.eve) eve.add(id);
   } else {
@@ -401,6 +413,7 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
       (id) => connections[id]?.name ?? id,
     );
     const review = {
+      flow,
       mode: generated.mode,
       install: flagBool(args, "install") !== false,
       git: flagBool(args, "git") !== false && !repositoryRoot(destination),

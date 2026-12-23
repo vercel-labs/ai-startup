@@ -87,14 +87,16 @@ interface Key {
 abstract class Prompt<T> {
   // Creation replaces each answer with the next step, then reviews them together.
   private readonly stage?: CreateStage;
+  private readonly flow?: readonly CreateStage[];
 
   protected error = "";
   private lastFrame = "";
   private resolveWith!: (value: T) => void;
   private rejectWith!: (error: Error) => void;
 
-  constructor(stage?: CreateStage) {
+  constructor(stage?: CreateStage, flow?: readonly CreateStage[]) {
     this.stage = stage;
+    this.flow = flow;
   }
 
   protected abstract render(): string;
@@ -168,16 +170,21 @@ abstract class Prompt<T> {
 
   private paint() {
     const frame = this.render();
-    this.clear();
-    io.output.write(`${frame}\n`);
+    const up = this.lastFrame ? frameHeight(this.lastFrame) : 0;
+    const rewind = up ? `\u001B[${up}A` : "";
+    io.output.write(`${rewind}\u001B[0J${frame}\n`);
     this.lastFrame = frame;
   }
 
-  protected frame(title: string, rows: string[], keys: string, badge = "") {
+  protected frame(
+    title: string,
+    content: string[] | ((available: number) => string[]),
+    keys: string,
+    badge = "",
+  ) {
     const size = columns() - inset;
-    const roomy = (io.output.rows || 24) >= rows.length + 10;
     const header = this.stage
-      ? [masthead(size, this.stage), S.connect.repeat(size)]
+      ? [masthead(size, this.stage, this.flow), S.connect.repeat(size)]
       : [];
     const heading =
       badge && width(title) + width(badge) + 2 <= size
@@ -186,6 +193,14 @@ abstract class Prompt<T> {
     const footer = this.error
       ? wrapPlain(`${S.warning}  ${this.error}`, size).map(bold)
       : wrapText(keys, size);
+    const fixed = frameHeight(surface([...header, ...heading, ...footer]));
+    const available = Math.max(1, (io.output.rows || 24) - fixed - 1);
+    const rows = (
+      typeof content === "function" ? content(available) : content
+    ).slice(0, available);
+    const roomy =
+      available >= rows.length + 3 &&
+      (io.output.rows || 24) >= rows.length + 10;
     const gap = roomy ? [""] : [];
     return surface([
       ...header,
@@ -238,6 +253,7 @@ function actions(
   choices: string[],
   context: string[] = [],
   toggle?: string,
+  compact = false,
 ) {
   const size = columns() - inset;
   const full = choices.join("  ");
@@ -256,13 +272,15 @@ function actions(
       : keyHints(...hints);
   return surface([
     ...context,
-    ...(message
-      ? [...wrapPlain(message, size), ""]
-      : context.at(-1) === ""
-        ? []
-        : [""]),
+    ...(compact && !message
+      ? []
+      : message
+        ? [...wrapPlain(message, size), ""]
+        : context.at(-1) === ""
+          ? []
+          : [""]),
     ...(width(buttons) <= size ? [buttons] : choices),
-    "",
+    ...(compact ? [] : [""]),
     ...wrapText(keys, size),
   ]);
 }
@@ -271,6 +289,7 @@ function actions(
 
 interface TextOptions {
   stage?: CreateStage;
+  flow?: readonly CreateStage[];
   secret?: boolean;
   message: string;
   placeholder?: string;
@@ -287,7 +306,7 @@ class TextPrompt extends Prompt<string> {
   private readonly options: TextOptions;
 
   constructor(options: TextOptions) {
-    super(options.stage);
+    super(options.stage, options.flow);
     this.options = options;
     this.buffer = options.initialValue ?? "";
     this.cursor = this.buffer.length;
@@ -463,15 +482,26 @@ class ConfirmPrompt extends Prompt<boolean> {
         this.offset = 0;
         return frame;
       }
-      const visible = Math.max(1, rows.length - overflow - 1);
-      this.offset = Math.min(this.offset, rows.length - visible);
+      // Scroll the contents, leaving the masthead and actions in place.
+      const header = rows.slice(0, 2);
+      const content = rows.slice(rows[2] === "" ? 3 : 2);
+      const chrome = actions("", choices, [...header, "↑↓"], toggle, true);
+      const visible = Math.max(
+        1,
+        (io.output.rows || 24) - frameHeight(chrome) - 1,
+      );
+      this.offset = Math.min(
+        this.offset,
+        Math.max(0, content.length - visible),
+      );
       const end = this.offset + visible;
-      const position = `↑↓ ${this.offset + 1}–${end} / ${rows.length}`;
+      const position = `↑↓ ${this.offset + 1}–${Math.min(end, content.length)} / ${content.length}`;
       return actions(
         "",
         choices,
-        [...rows.slice(this.offset, end), position],
+        [...header, ...content.slice(this.offset, end), position],
         toggle,
+        true,
       );
     }
     if (project) {
@@ -534,6 +564,7 @@ interface SelectOptions<V> {
   progress?: SetupProgress;
   step?: SetupAction;
   stage?: CreateStage;
+  flow?: readonly CreateStage[];
   inline?: boolean;
   message: string;
   options: Array<Choice<V>>;
@@ -554,6 +585,7 @@ function windowOf(count: number, cursor: number, size: number) {
 function choiceRows<V>(
   options: SelectOptions<V>,
   cursor: number,
+  available: number,
   picked?: Set<number>,
 ) {
   const list = options.options;
@@ -562,7 +594,6 @@ function choiceRows<V>(
   const split = picked && (current?.hint || current?.preview) && inner >= 64;
   const left = split ? 30 : inner;
   const right = split ? inner - left - 4 : inner;
-  const available = (io.output.rows || 24) - 6;
   const hint = current?.preview?.description ?? current?.hint;
   const detail =
     split && current?.preview
@@ -576,14 +607,24 @@ function choiceRows<V>(
       "",
     );
   }
-  const space = split
-    ? available - 1
-    : available - 2 - (detail.length ? detail.length + 1 : 0);
-  const size = Math.max(1, Math.min(options.maxVisible ?? 12, space));
-  const { start, end } = windowOf(list.length, cursor, size);
-  const rows = list.slice(start, end).flatMap((choice, offset) => {
-    if (choice.separator) return [choice.label];
-    const index = start + offset;
+  // Descriptions are extra context. Leave room for the selection and nearby
+  // choices first, particularly when moving to an option with a long hint.
+  const reserve = Math.min(5, list.length) + (list.length > 5 ? 1 : 0);
+  const detailLimit = split ? available : Math.max(0, available - reserve - 1);
+  if (detail.length > detailLimit) {
+    detail.length = detailLimit;
+    if (detailLimit && !split) {
+      const last = detail[detailLimit - 1] ?? "";
+      detail[detailLimit - 1] =
+        width(last) >= right ? last.slice(0, -1) + "…" : last + "…";
+    }
+  }
+  const space = Math.max(
+    1,
+    available - (!split && detail.length ? detail.length + 1 : 0),
+  );
+  const optionRows = (choice: Choice<V>, index: number) => {
+    if (choice.separator) return wrapPlain(choice.label, left);
     const active = cursor === index;
     const mark = choice.action
       ? S.arrow
@@ -598,8 +639,23 @@ function choiceRows<V>(
       const lead = i === 0 ? prefix : " ".repeat(width(prefix));
       return lead + (active ? underline(line) : line);
     });
-  });
-  if (size < list.length) rows.push(`${start + 1}–${end} of ${list.length}`);
+  };
+  const drawWindow = (size: number) => {
+    const { start, end } = windowOf(list.length, cursor, size);
+    const rows = list
+      .slice(start, end)
+      .flatMap((choice, offset) => optionRows(choice, start + offset));
+    if (size < list.length && space > 1)
+      rows.push(`${start + 1}–${end} of ${list.length}`);
+    return rows;
+  };
+  let visible = Math.max(
+    1,
+    Math.min(list.length, options.maxVisible ?? 12, space),
+  );
+  let rows = drawWindow(visible);
+  while (rows.length > space && visible > 1) rows = drawWindow(--visible);
+  rows = rows.slice(0, space);
   if (split) {
     return Array.from(
       { length: Math.max(rows.length, detail.length) },
@@ -618,7 +674,7 @@ class SelectPrompt<V> extends Prompt<V> {
   private readonly options: SelectOptions<V>;
 
   constructor(options: SelectOptions<V>) {
-    super(options.stage);
+    super(options.stage, options.flow);
     this.options = options;
     const initial = options.options.findIndex(
       (choice) =>
@@ -716,7 +772,7 @@ class SelectPrompt<V> extends Prompt<V> {
     }
     return this.frame(
       this.options.message,
-      choiceRows(this.options, this.cursor),
+      (available) => choiceRows(this.options, this.cursor, available),
       keyHints(["↑↓", "move"], ["Enter", "select"]),
     );
   }
@@ -743,9 +799,12 @@ export function select<V>(options: SelectOptions<V>): Promise<V> {
 interface MultiselectOptions<V> {
   searchable?: boolean;
   stage?: CreateStage;
+  flow?: readonly CreateStage[];
   message: string;
   options: Array<Choice<V>>;
   initialValues?: V[];
+  /** Esc returns this value alongside the picks when the search is empty. */
+  backValue?: V;
   /** Submitting an empty selection is an error when true. */
   required?: boolean;
   maxVisible?: number;
@@ -754,13 +813,14 @@ interface MultiselectOptions<V> {
 class MultiselectPrompt<V> extends Prompt<V[]> {
   private cursor = 0;
   private query = "";
+  private back = false;
   private visible: Choice<V>[];
   private readonly picked: Set<number>;
 
   private readonly options: MultiselectOptions<V>;
 
   constructor(options: MultiselectOptions<V>) {
-    super(options.stage);
+    super(options.stage, options.flow);
     this.options = options;
     this.visible = options.options;
     this.picked = new Set(
@@ -787,6 +847,14 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
   }
 
   protected override onKey(key: Key, input: string) {
+    if (
+      key.name === "escape" &&
+      !this.query &&
+      this.options.backValue !== undefined
+    ) {
+      this.back = true;
+      return true;
+    }
     const choice = this.visible[this.cursor];
     const index = choice ? this.options.options.indexOf(choice) : -1;
     if (choice?.action && (key.name === "return" || input === " ")) {
@@ -856,26 +924,44 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
         this.picked.has(this.options.options.indexOf(choice)) ? [i] : [],
       ),
     );
-    const rows = this.visible.length
-      ? choiceRows(
-          { ...this.options, options: this.visible },
-          this.cursor,
-          picked,
-        )
-      : ["No matches. Press Esc to clear."];
-    if (this.options.searchable)
-      rows.unshift(`Search  ${this.query || "Type to filter"}`, "");
+    const size = columns() - inset;
+    const search = this.options.searchable
+      ? [`Search  ${(this.query || "Type to filter").slice(-(size - 8))}`]
+      : [];
     const action = this.visible[this.cursor]?.action;
     return this.frame(
       this.options.message,
-      rows,
+      (available) => {
+        const prefix =
+          available < 2
+            ? []
+            : search.length && available >= 5
+              ? [...search, ""]
+              : search;
+        return [
+          ...prefix,
+          ...(this.visible.length
+            ? choiceRows(
+                { ...this.options, options: this.visible },
+                this.cursor,
+                Math.max(1, available - prefix.length),
+                picked,
+              )
+            : wrapPlain("No matches. Press Esc to clear.", size)),
+        ];
+      },
       action
         ? keyHints(["↑↓", "move"], ["Enter", "open"])
         : this.options.searchable
           ? keyHints(
               ["↑↓", "move"],
               ["Space", "toggle"],
-              ["Esc", "clear"],
+              [
+                "Esc",
+                this.query || this.options.backValue === undefined
+                  ? "clear"
+                  : "back",
+              ],
               ["Enter", "done"],
             )
           : small
@@ -899,7 +985,12 @@ class MultiselectPrompt<V> extends Prompt<V[]> {
   }
 
   protected override value() {
-    return this.selections().map((choice) => choice.value);
+    return [
+      ...this.selections().map((choice) => choice.value),
+      ...(this.back && this.options.backValue !== undefined
+        ? [this.options.backValue]
+        : []),
+    ];
   }
 
   protected override summary() {
