@@ -23,8 +23,9 @@ command, including discovery and troubleshooting. Otherwise, when this
 skill is linked directly from a trusted ai-startup source checkout with
 a built CLI, use `node <checkout>/packages/cli/bin/ai-startup.mjs`. Resolve
 the skill symlink first. For a standalone skill use `npx -y ai-startup@latest`.
-Resolve local paths before changing directories. Pass explicit flags to
-avoid prompts.
+Respect the user's package manager security settings, including minimum
+release age, on every install and retry. Resolve local paths before changing
+directories. Pass explicit flags to avoid prompts.
 Check `ai-startup --version` and announce once that you are using the
 ai-startup skill, the CLI version and whether the CLI is local or pinned.
 Check feature support with `create --help` and `setup --help`. If using an older

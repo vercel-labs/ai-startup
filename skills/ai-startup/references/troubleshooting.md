@@ -16,14 +16,12 @@ and link. An access error needs diagnosis before any new signup or link.
 directory and never deletes one. Choose a new path, or ask the user what to do
 with the existing directory.
 
-**`npm error could not determine executable to run`.** For a local or pinned
-CLI, check the selected executable or version before retrying. For the
-default npm command, npm may have resolved an old
-`ai-startup` release that has no command. This happens when the user's npm
-config sets `min-release-age` (check with `npm config get min-release-age`)
-and the newest release is younger than that many days. Run the CLI with
-`npx -y --min-release-age=0 ai-startup@latest` for that one command; don't
-change the user's npm config without asking.
+**`npm error could not determine executable to run`.** Check the selected
+CLI path or version. For npm, run `npm config get min-release-age` to check
+whether a waiting period applies. If it blocks the requested release,
+explain when the release becomes eligible. Keep the policy in effect.
+Wait for eligibility or ask the user before switching to an older,
+compatible version that already meets the policy.
 
 **`Unknown option`.** Run `ai-startup <command> --help` to check the options
 for that command. For example, use `ai-startup add --help` for additions.
