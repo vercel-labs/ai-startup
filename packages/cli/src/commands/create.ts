@@ -469,8 +469,15 @@ export async function createCommand(args: ParsedArgs): Promise<number> {
           const name = /^agent\/skills\/([^/]+)\/SKILL\.md$/.exec(to)?.[1];
           return name ? [name] : [];
         }),
+        // Interactive terminal steps can be resolved by the coding agent
+        // when a team already has access to the Marketplace integration.
+        mayRequireUserAction: setup
+          .filter((s) => s.kind === "vercel-integration")
+          .map((s) => s.id),
         requiresUserAction: [
-          ...setup.filter((s) => s.interactive).map((s) => s.id),
+          ...setup
+            .filter((s) => s.interactive && s.kind !== "vercel-integration")
+            .map((s) => s.id),
           ...(mode === "internal" ? ["workspace-owner"] : []),
         ],
         deployment: {

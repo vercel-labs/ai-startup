@@ -5,6 +5,13 @@
 Use `--json` to preview or `--no-setup` to generate locally. For `setup`,
 use `--agent` to apply or `--agent --dry-run` to preview. Handle all terminal work yourself.
 
+**Vercel signup was interrupted.** Check `vercel whoami` privately. If the
+user created the account but CLI access still needs approval, start
+`vercel login` once. If signed in, check `vercel teams ls --json`. A
+verified empty list means the user may still need to finish onboarding or
+accept a team invitation. Recheck after that step. Keep the existing app
+and link. An access error needs diagnosis before any new signup or link.
+
 **`Destination is not empty`.** The CLI never writes into a non-empty
 directory and never deletes one. Choose a new path, or ask the user what to do
 with the existing directory.
@@ -37,8 +44,9 @@ schema is not applied. Confirm `env-pull` wrote a real `DATABASE_URL`, not the
 `.env.example` placeholder. Run `doctor --json` and verify the Development database before resuming agent setup.
 
 **`db-push` skipped with `DATABASE_URL missing`.** Neon is not provisioned,
-or its Development environment is off. Have the user enable it on the Neon
-connection in the Vercel dashboard, then resume `setup --agent`.
+or its Development environment is off. Run the
+[Marketplace checks](setup-steps.md#marketplace-checks) and resume
+`setup --agent` after verifying the connection.
 
 ## Slack setup
 
@@ -96,5 +104,6 @@ Vercel sign-in page, record that the route is protected and unverified. A
 
 **Resuming setup.** Run `ai-startup doctor --json` yourself and inspect
 `outcomes` from `setup --agent`. A verified recorded deployment is reused.
-A waiting browser handoff needs no terminal work from the user. Resume
-`setup --agent --wait` for Marketplace checks. Use the selected CLI throughout.
+For Neon or Stripe, check project resources and the team installation
+before any browser action. After a timeout recheck the connection yourself
+and resume with `setup --agent`. Use the selected CLI throughout.

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { flagBool, type ParsedArgs } from "../args.ts";
+import { promptVercelAccount } from "../setup/account.ts";
 import {
   databaseIssue,
   dependenciesInstalled,
@@ -116,15 +117,18 @@ export async function doctorCommand(args: ParsedArgs) {
       compatible ? "Available" : "Install or update Vercel CLI",
     );
     let account = compatible ? await whoami(root) : null;
-    if (compatible && !account && (await ask("Run vercel login?"))) {
-      await run("vercel", ["login"], { cwd: root, interactive: true });
+    if (compatible && fix && account === null) {
+      await promptVercelAccount(root);
       account = await whoami(root);
     }
     if (compatible)
       report(
         "Vercel account",
         account ? "pass" : "fail",
-        account ?? "Check your connection and run vercel login",
+        account ??
+          (account === null
+            ? "Resume setup to sign in or create a Vercel account"
+            : "Check connectivity and Vercel CLI authentication"),
       );
     const link = readProjectLink(root);
     const same =

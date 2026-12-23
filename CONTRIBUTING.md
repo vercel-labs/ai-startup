@@ -102,9 +102,9 @@ Expect `--mode internal`, `--json --summary`, three team skills, no blog or bill
 `acme` directory. The preview doesn't provision services or connect accounts.
 
 For the full agent flow, the agent runs every command. It links the confirmed
-team, runs `setup --agent` and opens Marketplace for your decisions. It
-checks the connection with `--wait` and asks before a possible Production
-release. Owner sign-up opens privately in your browser. See the
+team, runs `setup --agent` and checks Neon and Stripe through the Vercel CLI.
+It opens Marketplace only for required decisions, verifies the connection
+and asks before a possible Production release. Owner sign-up opens privately in your browser. See the
 [agent setup protocol](apps/web/public/docs/agents.md#agent-setup-protocol).
 
 ## Run the website

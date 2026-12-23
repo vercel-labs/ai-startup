@@ -14,6 +14,20 @@ npx ai-startup setup
 
 Setup can link a Vercel project, provision Neon, pull development environment variables, apply your schema, configure connectors, and deploy the app. The first deployment can go to production. Some services may incur charges.
 
+## Your first Vercel account
+
+If you’re signed out, choose **Create account**, **Sign in** or **Set up later**.
+Vercel asks for your email and opens your browser to finish signup. Complete
+verification and choose the plan that fits your project. Hobby is for personal,
+non-commercial use. With an older CLI, setup opens the signup page first and
+then offers to sign you in.
+
+Setup checks that you’re signed in before linking your project. If you have
+no team yet, finish onboarding or accept a team invitation in the
+[Vercel dashboard](https://vercel.com/dashboard), then resume setup in the
+same directory. If you created the account but the CLI session expired,
+choose **Sign in**.
+
 ## Review setup
 
 With `setup --dry-run`, choose **Preview** to browse the steps without changing files or services. Use **←** and **→** to move between steps, **Enter** to advance, **D** to toggle commands, and **Esc** to exit. Scroll long commands with **↑** and **↓**. The meter shows your position in the preview. On wider terminals, the sidebar highlights the current section.

@@ -98,8 +98,9 @@ ai-startup create acme --mode internal --integrations github,notion \
 On `create`, `--json` previews the app without writing it, even with `--yes`.
 Summarize `mode`, `features`, `addedByDependency`, `connections`, `fileCount`,
 `sharedSkills`, and `setup`. Tell the user what you will handle. Explain
-`requiresUserAction` up front, including browser decisions and private owner
-sign-up. If deployment is planned, say that the first release may go to
+`requiresUserAction` and distinguish it from `mayRequireUserAction`. Neon
+and Stripe may need no browser interaction, even when an older CLI lists
+them as required. If deployment is planned, say that the first release may go to
 Production. A request to preview first is not authorization to generate or deploy.
 
 ### 3. Generate
@@ -123,13 +124,35 @@ the user wants to connect the workspace now.
 
 ### 4. Prepare Vercel when setup was requested
 
-Run `vercel --version` and `vercel whoami`. If missing, install the CLI
-yourself using a project-external local prefix or ask before a global install.
-Do the same for Stripe CLI with billing. Check capabilities before upgrading.
-If signed out, start `vercel login` yourself and leave it running while the
-user approves the browser sign-in. Verify `vercel whoami` afterward.
+Check `vercel --version` and install a missing CLI yourself using a
+project-external local prefix or ask before a global install. Do the same
+for Stripe CLI with billing. Check capabilities before upgrading. A Stripe
+CLI login and a separate Neon CLI are unnecessary for Marketplace setup.
 
-Use `vercel teams ls --json`, paging if needed. Match against slug and
+Run `vercel whoami`. Diagnose connectivity or CLI errors before assuming
+the user is signed out. If signed out, explain that Vercel hosts the app.
+When their preference is unknown, offer **Sign in**, **Create account** or
+**Finish later**. Honor a choice already made. Keep the app local if deferred.
+
+- Existing account: start `vercel login` yourself.
+- New account: check `vercel signup --help`. If the user supplies an email
+  for signup and the command supports it, start `vercel signup --email <email>`
+  yourself. Never infer an address from Git or another account. For private entry,
+  Git provider signup or an older CLI, open https://vercel.com/signup for the
+  user, then run `vercel login` once the account exists.
+- Keep the active command running while the user finishes verification, terms
+  and plan selection in their browser. Do not request codes, credentials or
+  private links. Hobby is for personal, non-commercial use. Never select a
+  paid plan for the user.
+- Verify `vercel whoami` before continuing, even after a successful exit.
+  If the browser flow expired, check whether the account was created before
+  offering sign-in. Never start a second signup as a retry.
+
+Use `vercel teams ls --json`, paging if needed. If a complete list is
+empty, open https://vercel.com/dashboard and guide the signed-in user to
+finish onboarding or accept a team invitation. Recheck the list before
+linking. Do not repeat signup, guess a scope or create a team automatically.
+If the lookup failed, troubleshoot access first. Match against slug and
 display name. Confirm a fuzzy or ambiguous match with the user before
 linking. Use the returned slug. For an existing link verify the intended
 team and project without relinking. Otherwise run from the new app:
@@ -146,17 +169,19 @@ From the project run `ai-startup setup --agent --dry-run` to preview, then
 [setup steps](references/setup-steps.md) for details.
 
 - `needs_agent` means you resolve the prerequisite and resume.
-- `waiting_for_user` means handle only the current decision. For Neon or
-  Stripe, identify the team and project. Explain that the user chooses the
-  plan and accepts terms. Guide them to connect the resource to this project
-  with **Development** enabled.
-  For an existing resource, fix its connection without buying another.
-  Start `ai-startup setup --agent --open --wait` on the user's desktop.
-  If you open `action.url` with your browser tools, omit `--open`.
-  If launch fails, offer the public provider link and resume with `--wait`. This
-  checks the linked project for up to five minutes and continues when ready.
-  On timeout recheck the connection and resume. Do not require a "done"
-  message. Never treat a "yes" as evidence of provider completion.
+- For `vercel-link`, follow step 4. Check `action.check` to distinguish
+  account verification (`vercel-whoami`) from team onboarding (`vercel-teams`).
+  Resume from this app once verified, without another scaffold.
+- For `neon` and `stripe-install`, follow the [Marketplace checks](references/setup-steps.md#marketplace-checks)
+  yourself first, even if an older CLI returns `waiting_for_user` with a URL.
+  Check the linked project, team installation and plan. Use the Vercel CLI
+  for approved free Neon and Stripe sandbox setup. Never change a team's
+  plan. A missing Development variable does not establish a need for terms.
+  Resume with `setup --agent` to verify each connection.
+- `waiting_for_user` means handle only the current decision. Open a browser
+  for a confirmed provider requirement. If approval alone installs the
+  integration, finish connecting the resource yourself. Never treat a "yes"
+  as evidence of provider completion.
 - For Google, open the supplied developer console and give the redirect URL.
   Have the user save their OAuth client JSON outside the project. Pass only
   its path via `--oauth-file <path>`. Never inspect or paste credentials.

@@ -41,14 +41,29 @@ Preview the project before writing files. For example, run the following from th
 npx ai-startup create acme --mode internal --json --summary
 ```
 
-After approval, replace `--json --summary` with `--yes --no-setup`. Open the generated directory, link the project to the confirmed Vercel team, and run `npx ai-startup setup --agent`.
+After approval, replace `--json --summary` with `--yes --no-setup`. Open the generated directory and run `npx ai-startup setup --agent`.
 A successful process exit can mean setup paused. Read the JSON status.
 
-- `needs_agent` asks the agent to resolve a prerequisite.
-- `waiting_for_user` includes the step and action. Run `setup --agent --open --wait` to launch the Marketplace page and wait for a connection. This polls
-  Development for up to five minutes and can be resumed. No Marketplace
-  install or terms acceptance runs in agent mode. For Google, pass the path
-  to the user's private OAuth JSON outside the app with `--oauth-file`.
+For `vercel-link`, check `action.check`. With `vercel-whoami`, offer sign-in,
+[new account creation](setup.md#your-first-vercel-account) or finishing later
+if the user is signed out. The agent runs `vercel login` or starts
+`vercel signup --email <email>` with the user's chosen signup address.
+For private entry, open `action.signupUrl` and run login after signup.
+Verify `vercel whoami`. With `vercel-teams`, check team access or help the
+signed-in user finish onboarding. Verify `vercel teams ls --json` before
+linking the project to the intended team and resuming setup.
+
+- `needs_agent` asks the agent to resolve a prerequisite. For Neon and Stripe,
+  setup checks the project's Development variables, connected resources and,
+  when needed, the team's installation. The agent can use the scoped Vercel
+  CLI to connect an approved free database or Stripe sandbox. Resume with
+  `setup --agent` to verify. Never change the team's plan or accept terms for the user.
+- `waiting_for_user` includes the step and action. Open a provider page only
+  for a confirmed browser step. During a manual connection, `setup --agent --wait`
+  polls Development for up to five minutes. Add `--open` to launch the Marketplace
+  page if needed. After a timeout, recheck the resource and team before retrying.
+  For Google, pass the path to the user's private OAuth JSON outside the app
+  with `--oauth-file`.
 - Pass `--allow-deploy` only after approval covering a possible Production
   deploy. Live Stripe changes require separate approval and `--allow-live-stripe`.
 - `failed` calls for diagnostics. `complete` reports setup outcomes, including

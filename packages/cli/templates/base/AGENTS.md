@@ -2,10 +2,20 @@
 
 Run all terminal commands yourself. Never ask the user to run commands,
 share private links or paste secrets. Use the selected ai-startup CLI and
-preserve its version. Resolve Vercel teams by display name and slug and link
-with the confirmed scope. Run `ai-startup setup --agent`. For Marketplace
-actions, open the supplied URL and resume with `--agent --wait` while the
-user chooses a plan and accepts terms. Ask one question at a time. Pass
+preserve its version. Check `vercel whoami`. If signed out, offer sign-in,
+account creation or finishing later. Start `vercel login` for existing users.
+For a new user, run `vercel signup --email <email>` with their chosen signup
+email or open https://vercel.com/signup for private entry and run login
+afterward. Leave verification, terms and plans to the user. Verify sign-in,
+then check `vercel teams ls --json`. If empty, help them finish onboarding
+or accept an invitation and recheck. Link with the confirmed scope.
+
+Run `ai-startup setup --agent`. For Neon and Stripe,
+check project resources and team installations first. Use the scoped Vercel
+CLI for approved free Neon and Stripe sandbox connections. Never change
+a team plan, accept terms or import live accounts. Resume with `--agent`
+to verify Development. Only open a browser for a confirmed user action.
+Use `--wait` only during manual connection. Ask one question at a time. Pass
 `--allow-deploy` only with approval covering a possible Production deploy.
 For a new internal workspace, confirm the owner email and matching database.
 Use `ai-startup owner --email <email> --origin <origin> --json` on their

@@ -45,11 +45,40 @@ export function readProjectLink(cwd: string): ProjectLink | null {
   }
 }
 
-export async function whoami(cwd: string): Promise<string | null> {
+// A transport error must not send someone with an account through signup.
+// null means signed out, undefined means the check was inconclusive.
+export async function whoami(cwd: string): Promise<string | null | undefined> {
   const result = await readVercel(cwd, ["whoami"]);
-  if (result.code !== 0) return null;
+  if (result.code !== 0) {
+    const message = result.stdout + result.stderr;
+    if (
+      result.code === 1 &&
+      /logged out|not (?:logged|signed) in|no existing credentials|use .?vercel login/i.test(
+        message,
+      )
+    )
+      return null;
+    return undefined;
+  }
   const name = result.stdout.trim().split("\n").at(-1)?.trim();
-  return name && name.length > 0 ? name : null;
+  return name || undefined;
+}
+
+// Only a verified empty list means the user still needs to finish onboarding.
+// The agent or Vercel's project picker resolves the actual team.
+export async function vercelTeamStatus(cwd: string) {
+  const result = await readVercel(cwd, ["teams", "ls", "--json"]);
+  if (result.code !== 0) return "unknown";
+  try {
+    const data = JSON.parse(result.stdout);
+    const teams = Array.isArray(data) ? data : data.teams;
+    if (!Array.isArray(teams)) return "unknown";
+    if (teams.some((team) => typeof team?.slug === "string" && team.slug))
+      return "available";
+    return teams.length || data.pagination?.next ? "unknown" : "empty";
+  } catch {
+    return "unknown";
+  }
 }
 
 /**
@@ -129,6 +158,43 @@ export async function integrationStatus(
       : (data.resources ?? data.stores);
     if (!Array.isArray(resources) || data.pagination?.next) return "unknown";
     return resources.length ? "connected" : "absent";
+  } catch {
+    return "unknown";
+  }
+}
+
+// Project resources and team installations are separate. In particular, a
+// Neon billing plan can cover other projects on the same team. Filter by
+// slug locally: some CLI versions return no installations for --integration
+// <slug> even when the unfiltered list contains the installation.
+export async function teamInstallation(
+  cwd: string,
+  link: ProjectLink,
+  slug: "neon" | "stripe",
+) {
+  const result = await readVercel(cwd, [
+    "integration",
+    "installations",
+    "--json",
+    ...scopeArgs(link),
+  ]);
+  if (result.code !== 0) return "unknown";
+  try {
+    const data = JSON.parse(result.stdout);
+    const rows = Array.isArray(data) ? data : data.installations;
+    if (!Array.isArray(rows) || data.pagination?.next) return "unknown";
+    if (
+      rows.some(
+        (row) => !row?.slug || (row.teamId && row.teamId !== link.orgId),
+      )
+    )
+      return "unknown";
+    const matches = rows.filter((row) => row.slug === slug);
+    if (!matches.length) return "absent";
+    if (matches.length > 1) return "multiple";
+    if (slug === "neon" && matches[0].billingPlan?.name !== "Free")
+      return "review-plan";
+    return "installed";
   } catch {
     return "unknown";
   }

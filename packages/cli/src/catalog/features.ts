@@ -79,7 +79,7 @@ const database = defineFeature({
       argv: ["install", "neon", "--name", TOKENS.projectName, "--no-env-pull"],
       interactive: true,
       detail:
-        "Opens the Vercel Marketplace flow. Accept the provider terms and pick a plan yourself, then enable the Development environment so local work has credentials.",
+        "Connects Neon to Development. Agent setup checks project resources and the team plan first. Review any required provider terms yourself.",
     },
     {
       id: "env-pull",
@@ -549,7 +549,7 @@ STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_"),`,
       ],
       interactive: true,
       detail:
-        "Creates a Stripe sandbox, or imports your existing Stripe account, and stores STRIPE_SECRET_KEY on the linked project. The walkthrough pulls it into .env.local in the next step.",
+        "Connects Stripe and stores STRIPE_SECRET_KEY on the linked project. Agent setup uses a sandbox. Only the interactive walkthrough offers live account import.",
     },
     {
       id: "stripe-catalog",

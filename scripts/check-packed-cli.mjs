@@ -35,7 +35,8 @@ try {
     "project-handoff",
     "weekly-update",
   ]);
-  assert.deepEqual(preview.requiresUserAction, ["neon", "workspace-owner"]);
+  assert.deepEqual(preview.requiresUserAction, ["workspace-owner"]);
+  assert.deepEqual(preview.mayRequireUserAction, ["neon"]);
   assert.equal(preview.generated, undefined);
   assert.equal(preview.packageJson, undefined);
   const created = cli(...selections, "--no-install", "--no-setup", "--no-git");

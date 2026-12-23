@@ -548,7 +548,7 @@ test("a vercel login that leaves you signed out stops the Vercel steps", async (
   const log = join(workspace(), "vercel.log");
   // `login` exits 0 without signing in, as an abandoned device flow does.
   const path = fakeBin({
-    vercel: `echo "$@" >> "${log}"\ncase "$1" in --version|login) echo ok;; *) exit 1;; esac`,
+    vercel: `echo "$@" >> "${log}"\ncase "$1" in --version|login) echo ok;; *) echo "Logged out." >&2; exit 1;; esac`,
   });
   const previousPath = process.env.PATH;
   process.env.PATH = `${path}:${previousPath}`;
@@ -624,7 +624,9 @@ function fakeDependencies(target, probe = "process.exit(3)") {
 
 const linkedCommands = `
   "install --help") echo --no-env-pull;;
+  "teams ls") echo '{"teams":[{"slug":"demo-team"}]}';;
   "integration list") echo '{"resources":[]}';;
+  "integration installations") echo '{"installations":[]}';;
   "api "*) sed -e 's/projectId/id/' -e 's/orgId/accountId/' .vercel/project.json;;
   "env ls") echo '{"envs":[{"key":"DATABASE_URL"}]}' ;;
   "env pull") cp .env.local "$3";;`;
@@ -1096,8 +1098,8 @@ function recoveryFixture({
   const directory = fakeBin({
     vercel: `echo "$@" >> "${calls}"
 case "$1 $2" in
-  "whoami "*) echo tester;;
   ${commands}
+  "whoami "*) echo tester;;
   ${linkedCommands}
   *) exit 1;;
 esac`,
@@ -1932,21 +1934,37 @@ test("explicit modes set billing and legacy scripts retain their defaults", () =
     assert.equal(preview(...args).status, 2);
 });
 
-test("agent mode hands off Neon without an install or deployment, even with --yes", () => {
+test("agent checks the team's Neon plan before suggesting a browser, even with --yes", () => {
   const f = recoveryFixture({
-    commands: `"env ls") echo '{"envs":[{"key":"IGNORED","value":"sensitive-redacted"}]}';;`,
+    commands: `"env ls") echo '{"envs":[{"key":"IGNORED","value":"sensitive-redacted"}]}';;
+    "integration installations") echo '{"installations":[{"slug":"stripe"},{"slug":"neon","billingPlan":{"name":"Free"},"id":"private-id"}]}';;`,
   });
   const r = f.execute(["setup", "demo", "--agent", "--yes", "--allow-deploy"]);
   assert.equal(r.status, 0, r.output);
   assert.equal(r.report.ok, false);
-  assert.equal(r.report.status, "waiting_for_user");
+  assert.equal(r.report.status, "needs_agent");
   assert.equal(r.report.step, "neon");
-  assert.equal(r.report.action.url, "https://vercel.com/marketplace/neon");
+  assert.equal(r.report.action.kind, "agent");
+  assert.equal(r.report.action.url, undefined);
+  assert.equal(r.report.action.project, "demo");
+  assert.equal(
+    r.report.action.check,
+    "development:DATABASE_URL|APP_DATABASE_URL",
+  );
+  assert.match(r.report.action.instructions, /installed on the team/);
+  assert.match(
+    r.report.action.instructions,
+    /integration add neon --scope team_demo.*Free/,
+  );
   assert.equal(r.report.action.teamId, "team_demo");
-  assert.doesNotMatch(r.output, /sensitive-redacted/);
+  assert.match(f.calls(), /integration installations --json --scope team_demo/);
+  assert.doesNotMatch(
+    r.output,
+    /sensitive-redacted|private-id|vercel\.com\/marketplace/,
+  );
   assert.doesNotMatch(
     f.calls(),
-    /install neon|env pull|db:push|env add|deploy/,
+    /install neon|integration add|env pull|db:push|env add|deploy/,
   );
   assert.deepEqual(
     JSON.parse(
@@ -1954,6 +1972,44 @@ test("agent mode hands off Neon without an install or deployment, even with --ye
     ).pending,
     [],
   );
+});
+
+test("agent diagnoses existing, paid and uncertain resources without suggesting an install", () => {
+  for (const [command, expected] of [
+    [
+      `"integration list") echo '{"resources":[{"name":"demo"}]}'`,
+      /already connected.*Development/,
+    ],
+    [`"integration list") exit 1`, /Could not verify/],
+    [
+      `"integration installations") echo '{"installations":[{"slug":"neon","billingPlan":{"name":"Launch"}}]}'`,
+      /Do not change the team's plan/,
+    ],
+    [
+      `"integration installations") echo '{"installations":[{"slug":"neon"},{"slug":"neon"}]}'`,
+      /which Neon installation/,
+    ],
+    [
+      `"integration installations") echo '{"installations":[],"pagination":{"next":1}}'`,
+      /Verify the team's Neon installation/,
+    ],
+    [
+      `"integration installations") exit 1`,
+      /Verify the team's Neon installation/,
+    ],
+  ]) {
+    const f = recoveryFixture({
+      commands: `"env ls") echo '{"envs":[]}';;
+      ${command};;`,
+    });
+    const r = f.execute(["setup", "demo", "--agent"]);
+    assert.equal(r.report.status, "needs_agent", r.output);
+    assert.match(r.report.action.instructions, expected);
+    assert.doesNotMatch(
+      r.output + f.calls(),
+      /integration add|install neon|vercel\.com\/marketplace/,
+    );
+  }
 });
 
 test("agent opens a public page and resumes when Development appears, then waits for deployment approval", {
@@ -1988,6 +2044,119 @@ test("agent opens a public page and resumes when Development appears, then waits
     if (display === undefined) delete process.env.DISPLAY;
     else process.env.DISPLAY = display;
   }
+});
+
+test("first-time agent setup resumes from signup through team onboarding without a second login", () => {
+  const f = recoveryFixture({
+    commands: `
+    "whoami "*) if test -f signed-in; then echo tester; else echo "Logged out." >&2; exit 1; fi;;
+    "teams ls") if test -f ready; then echo '{"teams":[{"slug":"new-team"}]}'; else echo '{"teams":[]}'; fi;;`,
+  });
+  rmSync(join(f.target, ".vercel/project.json"));
+  const resume = () =>
+    f.execute(["setup", "demo", "--agent", "--allow-deploy"]);
+  const first = resume();
+  assert.equal(first.report.status, "waiting_for_user", first.output);
+  assert.equal(first.report.action.check, "vercel-whoami");
+  assert.equal(first.report.action.signupUrl, "https://vercel.com/signup");
+  assert.match(
+    first.report.action.instructions,
+    /vercel login.*vercel signup --email/,
+  );
+  assert.equal(f.calls().trim(), "whoami");
+
+  writeFileSync(join(f.target, "signed-in"), "");
+  const onboarding = resume();
+  assert.equal(onboarding.report.status, "waiting_for_user", onboarding.output);
+  assert.equal(onboarding.report.action.check, "vercel-teams");
+  assert.equal(onboarding.report.action.url, "https://vercel.com/dashboard");
+  assert.equal(onboarding.report.action.signupUrl, undefined);
+
+  writeFileSync(join(f.target, "ready"), "");
+  const ready = resume();
+  assert.equal(ready.report.status, "needs_agent", ready.output);
+  assert.match(ready.report.action.instructions, /vercel link .*--scope/);
+  assert.doesNotMatch(
+    f.calls(),
+    /^(signup|login|teams create|link|install neon|deploy)/m,
+  );
+});
+
+test("inconclusive Vercel checks never suggest creating an account or team", () => {
+  for (const command of [
+    `"whoami "*) echo "offline private-error" >&2; exit 1;;`,
+    `"teams ls") echo "private-error" >&2; exit 1;;`,
+    `"teams ls") echo '{"teams":[],"pagination":{"next":123}}';;`,
+    `"teams ls") echo '{"teams":[{}]}';;`,
+  ]) {
+    const f = recoveryFixture({ commands: command });
+    rmSync(join(f.target, ".vercel/project.json"));
+    const r = f.execute(["setup", "demo", "--agent"]);
+    assert.equal(r.report.status, "needs_agent", r.output);
+    assert.equal(r.report.action.url, undefined);
+    assert.equal(r.report.action.signupUrl, undefined);
+    assert.doesNotMatch(
+      r.output,
+      /private-error|vercel link --yes|vercel signup/,
+    );
+  }
+});
+
+test("interactive setup offers signup, verifies the account, and supports deferral", {
+  skip: process.platform === "win32",
+}, () => {
+  const f = recoveryFixture({
+    commands: `
+    "whoami "*) if test -f signed-in; then echo tester; else echo "Logged out." >&2; exit 1; fi;;
+    "signup --help") echo --email;;
+    "signup ") touch signed-in;;
+    "teams ls") echo '{"teams":[]}';;`,
+  });
+  rmSync(join(f.target, ".vercel/project.json"));
+  const run = terminalCli(f.cwd, f.directory);
+  const deferred = run(["\r", "jj\r"], "setup", "demo");
+  assert.equal(deferred.status, 0, deferred.output);
+  assert.equal(f.calls().trim(), "whoami");
+  const signup = run(["\r", "j\r"], "setup", "demo");
+  assert.equal(signup.status, 0, signup.output);
+  assert.match(signup.output, /Create account/);
+  assert.match(signup.output, /no Vercel teams|no teams/);
+  assert.match(
+    f.calls(),
+    /signup --help\nsignup\nwhoami\ninstall --help\nteams ls --json/,
+  );
+  assert.doesNotMatch(
+    f.calls(),
+    /^(login|teams create|link|install neon|deploy)/m,
+  );
+});
+
+test("older Vercel CLIs use browser signup followed by a verified login", {
+  skip: process.platform === "win32",
+}, () => {
+  const f = recoveryFixture({
+    commands: `
+    "whoami "*) if test -f signed-in; then echo tester; else echo "No existing credentials" >&2; exit 1; fi;;
+    "signup --help") exit 1;;
+    "login ") touch signed-in;;
+    "teams ls") echo '{"teams":[]}';;`,
+  });
+  rmSync(join(f.target, ".vercel/project.json"));
+  const opener = fakeBin({
+    [process.platform === "darwin" ? "open" : "xdg-open"]: 'echo "$1" > opened',
+  });
+  const run = terminalCli(f.cwd, f.directory, [], {
+    DISPLAY: ":0",
+    PATH: `${opener}:${process.env.PATH}`,
+  });
+  const signup = run(["\r", "j\r", "\r"], "setup", "demo");
+  assert.equal(signup.status, 0, signup.output);
+  assert.equal(
+    readFileSync(join(f.target, "opened"), "utf8").trim(),
+    "https://vercel.com/signup",
+  );
+  assert.match(f.calls(), /signup --help\nlogin\nwhoami/);
+  assert.doesNotMatch(f.calls(), /^signup$|^link/m);
 });
 
 test("agent mode requires an explicit project link and never guesses the team", () => {
@@ -2070,7 +2239,7 @@ test("agent refuses ambiguous approval flags and incompatible Vercel CLI before 
   );
 });
 
-test("agent waits for Stripe separately and does not apply live changes with deployment approval", () => {
+test("agent suggests a Stripe sandbox first and still requires separate live approval", () => {
   const f = recoveryFixture({
     probe: "process.exit(0)",
     commands: `"env ls") if test -f connected; then echo '{"envs":[{"key":"DATABASE_URL"},{"key":"STRIPE_SECRET_KEY"}]}'; else echo '{"envs":[{"key":"DATABASE_URL"}]}'; fi;;`,
@@ -2082,13 +2251,16 @@ test("agent waits for Stripe separately and does not apply live changes with dep
   const args = ["setup", "demo", "--agent", "--allow-deploy"];
   const first = f.execute(args);
   assert.equal(first.report.step, "stripe-install", first.output);
-  assert.equal(
-    first.report.action.url,
-    "https://vercel.com/marketplace/stripe",
+  assert.equal(first.report.status, "needs_agent");
+  assert.equal(first.report.action.url, undefined);
+  assert.match(
+    first.report.action.instructions,
+    /integration add stripe --scope team_demo.*--billing-plan sandbox --no-claim/,
   );
+  assert.equal(first.report.action.check, "development:STRIPE_SECRET_KEY");
   assert.doesNotMatch(
     f.calls(),
-    /install stripe|env pull|db:push|env add|^deploy/m,
+    /integration add|install stripe|env pull|db:push|env add|^deploy/m,
   );
   writeFileSync(join(f.target, "connected"), "");
   writeFileSync(
@@ -2111,6 +2283,11 @@ test("compact subscription plans match the walkthrough, with and without deploym
       cli(["create", "demo", ...args, "--json", "--summary", "--yes"], { cwd })
         .stdout,
     );
+    assert.deepEqual(selection.requiresUserAction, []);
+    assert.deepEqual(selection.mayRequireUserAction, [
+      "neon",
+      "stripe-install",
+    ]);
     generate(join(cwd, "demo"), args);
     const setup = JSON.parse(
       cli(["setup", "demo", "--dry-run", "--json", "--yes"], { cwd }).stdout,

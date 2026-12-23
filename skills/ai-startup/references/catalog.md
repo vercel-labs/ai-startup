@@ -76,12 +76,12 @@ them in and who can do each one.
 | --- | --- | --- | --- |
 | `preflight` Check Vercel CLI | `core` |  | Verify the CLI and signed-in account before provisioning. |
 | `vercel-link` Link a Vercel project | `core` |  | Creates or attaches a Vercel project so the database, connectors, and deployments all land in the same place. |
-| `neon` Provision a Neon database | `neon-database` | yes | Opens the Vercel Marketplace flow. Accept the provider terms and pick a plan yourself, then enable the Development environment so local work has credentials. |
+| `neon` Provision a Neon database | `neon-database` | yes | Connects Neon to Development. Agent setup checks project resources and the team plan first. Review any required provider terms yourself. |
 | `env-pull` Pull development environment variables | `neon-database` |  | Writes the Neon connection strings into .env.local without printing them. |
 | `db-push` Apply the schema to your development database | `neon-database` |  | Runs drizzle-kit push against DATABASE_URL, printing the SQL as it applies it. Statements that drop or truncate data still ask first. Use versioned migrations for production, never this. |
 | `gateway-models` Check AI Gateway model access | `eve-agent` |  | Asks AI Gateway whether this team can use the models in agent/agent.ts. Primary and fallback availability depend on the team’s access. |
 | `connect` Create the Vercel Connect connectors | `integrations` |  | Each person authorizes their own account after signing in. |
-| `stripe-install` Connect Stripe through the Vercel Marketplace | `billing` | yes | Creates a Stripe sandbox, or imports your existing Stripe account, and stores STRIPE_SECRET_KEY on the linked project. The walkthrough pulls it into .env.local in the next step. |
+| `stripe-install` Connect Stripe through the Vercel Marketplace | `billing` | yes | Connects Stripe and stores STRIPE_SECRET_KEY on the linked project. Agent setup uses a sandbox. Only the interactive walkthrough offers live account import. |
 | `stripe-catalog` Create the Pro and Team products and prices in Stripe | `billing` |  | Runs the Stripe CLI with the key from .env.local. Each tier gets a product and a monthly price carrying the lookup key the app resolves at runtime; tiers that already exist are left alone. |
 | `stripe-webhook` Create the Stripe webhook endpoints | `billing` |  | Writes the local `stripe listen` signing secret into .env.local and, when the app is deployed, registers a hosted endpoint for the production URL and stores its secret on Vercel. |
 | `env-upload` Store deployment secrets | `deploy` |  | Creates separate auth secrets for Preview and Production. Existing secrets are preserved. The local secret stays private. |

@@ -59,6 +59,7 @@ import {
   text,
 } from "../tui/prompt.ts";
 import type { PreviewStep, SetupAction, SetupProgress } from "../tui/setup.ts";
+import { promptVercelAccount, signupUrl, teamUrl } from "./account.ts";
 import {
   databaseEnvironment,
   databaseIssue,
@@ -123,9 +124,11 @@ import {
   readCatalogConnectorUid,
   readProjectLink,
   scopeArgs,
+  teamInstallation,
   uploadedEnvFiles,
   vercelCompatibility,
   vercelInstalled,
+  vercelTeamStatus,
   whoami,
   writeCatalogConnectorUid,
 } from "./vercel.ts";
@@ -151,6 +154,7 @@ export interface Handoff {
   instructions: string;
   browserOpened?: boolean;
   url?: string;
+  signupUrl?: string;
   check?: string;
   project?: string;
   teamId?: string;
@@ -506,10 +510,7 @@ async function stepPreflight(
   return installed;
 }
 
-/**
- * The link step is where sign-in shows up. `vercel whoami` is a check, so it
- * is not its own prompt; a missing login is the one case that asks.
- */
+// Check the active session before offering either account flow.
 async function ensureSignedIn(context: StepContext): Promise<boolean> {
   const probe = spinner(
     "Checking Vercel authentication",
@@ -522,39 +523,59 @@ async function ensureSignedIn(context: StepContext): Promise<boolean> {
     probe.stop(`Signed in to Vercel as ${user}`);
     return true;
   }
-  probe.stop("Not signed in to Vercel", "warn");
-  if (context.agent) {
+  if (user === undefined) {
+    probe.stop("Could not verify your Vercel account", "warn");
+    // Unattended setup still reports the remaining skipped local steps.
+    if (context.assumeYes && !context.agent) {
+      record(
+        context,
+        "vercel-link",
+        "Link a Vercel project",
+        "skipped",
+        "account unverified",
+      );
+      return false;
+    }
+    const instructions =
+      "Check connectivity and Vercel CLI authentication, then retry vercel whoami. Do not start a new signup.";
+    if (!context.agent) throw new SetupError(instructions);
     handoff(context, "vercel-link", {
-      kind: "browser",
-      instructions:
-        "Start vercel login for the user, let them approve in the browser, then verify vercel whoami.",
+      kind: "agent",
+      instructions,
       check: "vercel-whoami",
     });
     return false;
   }
-  const shouldLogin = context.assumeYes
-    ? false
-    : await confirm({
-        message: "Run `vercel login` now?",
-        initialValue: true,
-      });
-  if (!shouldLogin) {
+  probe.stop("Not signed in to Vercel", "warn");
+  if (context.agent) {
+    handoff(context, "vercel-link", {
+      kind: "browser",
+      signupUrl,
+      instructions:
+        "Offer sign-in, account creation or finishing later. For an existing account start vercel login. For a new account use vercel signup --email with the user's chosen email, or open signupUrl for private entry and run vercel login afterward. Let the user complete verification and plan selection in the browser. Verify vercel whoami and resume setup.",
+      check: "vercel-whoami",
+    });
+    return false;
+  }
+  const result = context.assumeYes
+    ? undefined
+    : await promptVercelAccount(context.cwd, display(context, "vercel-link"));
+  if (!result) {
     record(
       context,
       "vercel-link",
       "Link a Vercel project",
-      "skipped",
+      context.assumeYes ? "skipped" : "stopped",
       "not signed in",
     );
     return false;
   }
-  const result = await run("vercel", ["login"], {
-    cwd: context.cwd,
-    interactive: true,
-  });
   if (result.code !== 0) {
-    if (result.cancelled) warn("`vercel login` was cancelled.");
-    else failure("`vercel login` did not complete.");
+    if (result.cancelled) warn("Vercel authentication was cancelled.");
+    else
+      failure(
+        "Vercel authentication did not complete. If your account was created, choose Sign in when you resume.",
+      );
     record(
       context,
       "vercel-link",
@@ -564,14 +585,21 @@ async function ensureSignedIn(context: StepContext): Promise<boolean> {
     );
     return false;
   }
-  // `vercel login` exits 0 when the device flow is abandoned, so only
+  // A browser flow can exit 0 when abandoned, so only
   // `whoami` can say whether it worked.
   const signedIn = await withProgress(
     "Verifying Vercel sign-in",
     whoami(context.cwd),
+    display(context, "vercel-link"),
   );
+  if (signedIn === undefined)
+    throw new SetupError(
+      "Could not verify Vercel sign-in. Check your connection and resume setup.",
+    );
   if (!signedIn) {
-    warn("Still not signed in to Vercel after `vercel login`.");
+    warn(
+      "Still not signed in to Vercel. If your account was created, choose Sign in when you resume.",
+    );
     record(
       context,
       "vercel-link",
@@ -626,11 +654,46 @@ async function stepLink(context: StepContext): Promise<boolean> {
     record(context, "vercel-link", "Link a Vercel project", "already");
     return true;
   }
+  if (!existing && !context.dryRun && (context.agent || !context.assumeYes)) {
+    const teams = await withProgress(
+      "Checking Vercel teams",
+      vercelTeamStatus(context.cwd),
+      display(context, "vercel-link"),
+    );
+    if (teams === "empty") {
+      const instructions =
+        "You're signed in, but Vercel lists no teams. Finish account setup in the dashboard or accept your team invitation.";
+      if (context.agent) {
+        handoff(context, "vercel-link", {
+          kind: "browser",
+          url: teamUrl,
+          instructions:
+            instructions +
+            " Recheck vercel teams ls --json before linking. Do not restart signup or create a paid team.",
+          check: "vercel-teams",
+        });
+      } else {
+        warn(instructions, "Resume setup once your team is available.");
+        log(teamUrl);
+        record(context, "vercel-link", "Link a Vercel project", "stopped");
+      }
+      return false;
+    }
+    if (teams === "unknown" && context.agent) {
+      handoff(context, "vercel-link", {
+        kind: "agent",
+        instructions:
+          "Could not verify team access. Check vercel teams ls --json and retry before linking. Do not restart signup.",
+        check: "vercel-teams",
+      });
+      return false;
+    }
+  }
   if (context.agent && !context.dryRun) {
     handoff(context, "vercel-link", {
       kind: "agent",
       instructions:
-        "Resolve the team with vercel teams ls --json and link the project with an explicit --scope before resuming.",
+        "Resolve the intended team with vercel teams ls --json. Confirm any ambiguity, then run vercel link --yes --project <name> --scope <slug> and resume setup.",
     });
     return false;
   }
@@ -757,7 +820,7 @@ async function stepLink(context: StepContext): Promise<boolean> {
   return true;
 }
 
-// Waiting for the user is a resumable state, never a pending provider write.
+// A handoff is a resumable state, never a pending provider write.
 function handoff(context: StepContext, id: string, action: Handoff) {
   context.stopped = true;
   const planned = context.plan?.find(
@@ -768,6 +831,37 @@ function handoff(context: StepContext, id: string, action: Handoff) {
   info(title, action.instructions);
   if (action.url) log(action.url);
   context.outcomes.push({ id, title, status: "waiting", action });
+}
+
+async function marketplaceInstructions(
+  cwd: string,
+  link: ProjectLink,
+  slug: "neon" | "stripe",
+  status: Awaited<ReturnType<typeof integrationStatus>>,
+) {
+  const name = slug === "neon" ? "Neon" : "Stripe";
+  if (status === "unknown")
+    return `Could not verify this project's ${name} resources. Check Vercel access and retry the scoped resource list. Do not provision another resource.`;
+  if (status === "connected")
+    return `${name} is already connected. Check its Development settings and variable names, then resume setup. Do not create another resource.`;
+
+  const installation = await teamInstallation(cwd, link, slug);
+  if (installation === "unknown")
+    return `Verify the team's ${name} installation with vercel integration installations --json --scope ${link.orgId} before provisioning. Check access and CLI support if unavailable.`;
+  if (installation === "multiple")
+    return `Resolve which ${name} installation to use on the linked team before provisioning. Ask only if the choice is ambiguous.`;
+  if (installation === "review-plan")
+    return "The team already has Neon and its plan is not confirmed Free. Check billing and resolve the team or plan choice with the user. Do not change the team's plan or create a billable database.";
+
+  const plan =
+    slug === "neon"
+      ? "Specify --billing-plan with the verified Free plan ID for a new Development database."
+      : "Use only --billing-plan sandbox --no-claim. Never import a live account.";
+  const setup =
+    installation === "installed"
+      ? `${name} is installed on the team but has no resource connected to this project.`
+      : `No ${name} installation was found on this team.`;
+  return `${setup} Check for an existing resource for this app first. For approved setup, use vercel integration add ${slug} --scope ${link.orgId} --non-interactive --no-env-pull with explicit environments including Development. ${plan} Never accept terms. Open the browser only if Vercel requires user action. Resume setup to verify.`;
 }
 
 async function marketplaceHandoff(
@@ -781,7 +875,24 @@ async function marketplaceHandoff(
   const name = slug === "neon" ? "Neon" : "Stripe";
   const project = link.projectName ?? context.projectName;
   const status = await integrationStatus(context.cwd, link, slug);
+  const target = {
+    check: `development:${keys.join("|")}`,
+    project,
+    teamId: link.orgId,
+  };
+  // Missing Development keys do not imply missing consent. Only open or
+  // poll the Marketplace when the caller explicitly requests that fallback.
+  if (!context.agent?.open && !context.agent?.wait) {
+    return handoff(context, id, {
+      ...target,
+      kind: "agent",
+      instructions: context.progress?.data.pending.includes(id)
+        ? `Verify the previous ${name} provisioning attempt before retrying. Do not create a duplicate.`
+        : await marketplaceInstructions(context.cwd, link, slug, status),
+    });
+  }
   const action: Handoff = {
+    ...target,
     kind: "browser",
     url:
       status === "absent"
@@ -789,11 +900,8 @@ async function marketplaceHandoff(
         : "https://vercel.com/dashboard",
     instructions:
       status === "absent"
-        ? `Choose the linked team, review ${name} terms and ${slug === "stripe" ? "choose a sandbox" : "choose your plan"}. Connect it to ${project} with Development enabled.`
+        ? `Review any required ${name} approvals on the linked team. Check for an existing resource before connecting ${slug === "stripe" ? "a sandbox" : "a database"} to ${project} with Development enabled.`
         : `Check the ${name} connection for ${project} and enable Development. Verify existing resources before creating another.`,
-    check: `development:${keys.join("|")}`,
-    project,
-    teamId: link.orgId,
   };
   if (context.agent?.open && action.url) {
     context.agent.open = false;
@@ -826,6 +934,11 @@ async function marketplaceHandoff(
     } finally {
       progress.stop(`Finished checking ${name}`, "plain");
     }
+    return handoff(context, id, {
+      ...target,
+      kind: "agent",
+      instructions: `Timed out waiting for ${name}. Recheck project resources and team installation before retrying. Do not repeat the browser wait or create a duplicate.`,
+    });
   }
   handoff(context, id, action);
 }

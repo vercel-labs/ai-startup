@@ -9,9 +9,9 @@ provider purchase. Check `status` even on successful process exit.
 | Step | Agent action | Browser or approval |
 | --- | --- | --- |
 | `preflight` | Check tool availability | Ask before global installs |
-| `vercel-link` | Start login, check `vercel whoami` and resolve teams with `vercel teams ls --json`. Link with the confirmed scope | Sign in or confirm an ambiguous team |
-| `neon` | Open Marketplace and resume with `--wait` | Choose plan, accept terms, connect Development |
-| `stripe-install` | Open Marketplace and resume with `--wait` | Choose sandbox and connect Development |
+| `vercel-link` | Start signup or login, verify `vercel whoami`, then check `vercel teams ls --json` and link with the confirmed scope | Create an account or sign in, finish onboarding and confirm an ambiguous team |
+| `neon` | Check the team plan and connect an approved free database | Resolve billing or team choices and any required terms |
+| `stripe-install` | Connect a sandbox through the CLI | Only if Vercel requires consent |
 | `env-pull` | Let setup merge Development settings and preserve local secrets | None |
 | `db-push` | Apply schema to a disposable Development database and verify with `db:check` | Stop on uncertain or destructive changes |
 | `gateway-models` | Check primary and fallback availability | Get approval before any paid change |
@@ -20,6 +20,52 @@ provider purchase. Check `status` even on successful process exit.
 | `connect:<id>`, `attach:<id>` | Verify connector creation and project attachment | OAuth consent if requested |
 | `env-upload` | Create missing Preview and Production auth secrets | Covered by deployment approval |
 | `deploy` | Verify project, inventory, deployment URL and target | Explicit approval including possible Production |
+
+## Marketplace checks
+
+Work from the linked app. Use the confirmed team ID as `<team>`. Apply the
+same checks when resuming a partial or timed-out install.
+
+1. Check `vercel integration list --integration <slug> --json --scope <team>`
+   for this project (`neon` or `stripe`). If connected, check Development
+   settings and variable names. Never provision a replacement. If absent,
+   check `vercel integration list --all --integration <slug> --json --scope <team>`
+   for a resource already created for this app. Verify ownership before
+   connecting it. Never reuse another project's database or sandbox.
+2. Check `vercel integration installations --json --scope <team>` and match
+   the slug locally. The CLI's slug filter can miss an installation. Check
+   `vercel integration add <slug> --help --scope <team>` for current plans
+   and flags. Stop on incomplete results, uncertain writes or ambiguous
+   resources until resolved. A team installation can serve many projects.
+   If Neon is on a paid or unknown plan, never request a switch to Free.
+   Explain the actual constraint and ask about the team or billing choice
+   before proceeding. Never change teams, delete projects or incur charges
+   without specific approval.
+3. For approved setup with no matching resource, run the applicable command
+   below. Use the Free ID reported by help only when compatible with the
+   team's installation. Never guess a plan or accept terms for the user.
+   For an existing verified resource use `vercel integration resource connect`
+   with explicit scope and environments. Include only approved environments.
+   Keep Development isolated from Production, especially for schema changes
+   and tests. Vercel defaults to all environments if these flags are omitted.
+
+   ```bash
+   vercel integration add neon --scope <team> --name <project>-db --billing-plan <free-id> --environment development --non-interactive --no-env-pull --json
+   vercel integration add stripe --scope <team> --name <project>-stripe --billing-plan sandbox --no-claim --environment development --non-interactive --no-env-pull --json
+   ```
+
+4. Read the result privately. Only open a browser if Vercel actually
+   requires consent, sign-in or a dashboard decision. Prefer its specific
+   approval flow. If consent only installs the integration, recheck and
+   finish the resource connection yourself. Use `setup --agent --wait` only
+   while the user is actively connecting the resource in the browser.
+   `--open` opens a generic Marketplace page if needed. After a timeout
+   diagnose what changed instead of reopening or repeating the wait.
+5. Resume `ai-startup setup --agent` with applicable approvals. Let it
+   verify Development. Confirm any required hosted connections separately
+   before deployment. Never report success based only on an install receipt.
+
+## Verification
 
 For manual diagnostics use `vercel env ls --environment development` or
 `vercel env ls --environment production`. Avoid raw `--json` on those commands
