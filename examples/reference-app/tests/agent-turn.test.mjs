@@ -532,17 +532,6 @@ test("exact or overlapping searches reuse signatures and move on to execution", 
   assert.equal(fresh.tools.length, 2);
 });
 
-test("inline attachments respect the subscription budget even below the upload size cap", async () => {
-  const { chatModel, uploadProblem } = await import(
-    "../lib/agent/chat-models.ts"
-  );
-  const model = chatModel("auto");
-  const file = { type: "application/pdf", size: 32 * 1024 };
-  assert.equal(uploadProblem([file], model), undefined);
-  assert.match(uploadProblem([file], model, 50_000), /more tokens/);
-  assert.equal(uploadProblem([file], model, 100_000), undefined);
-});
-
 test("chat admits only enabled models, supported inline formats and bounded uploads", async () => {
   const { chatInput } = await import("../lib/agent/chat-input.ts");
   const { maxUploadBytes, uploadProblem, chatModel } = await import(
@@ -557,6 +546,8 @@ test("chat admits only enabled models, supported inline formats and bounded uplo
   assert.deepEqual(chatInput("auto", [pdf]), [
     { type: "application/pdf", size: 5 },
   ]);
+  assert.throws(() => chatInput("auto", [pdf], false), { status: 415 });
+  assert.deepEqual(chatInput("auto", "hello", false), []);
   assert.throws(() => chatInput("unknown/paid", "hello"), { status: 400 });
   assert.throws(
     () => chatInput("auto", [{ ...pdf, data: "https://example.org/test.pdf" }]),
@@ -579,7 +570,7 @@ test("chat admits only enabled models, supported inline formats and bounded uplo
   );
 });
 
-test("a text-only model omits unsupported files from earlier turns", async (t) => {
+test("text-only models and metered chats omit files from earlier turns", async (t) => {
   const { inputMiddleware } = await import("../lib/agent/chat-input.ts");
   const { chatModels } = await import("../lib/agent/chat-models.ts");
   const id = "example/text";
@@ -597,5 +588,9 @@ test("a text-only model omits unsupported files from earlier turns", async (t) =
   const result = await inputMiddleware(id).transformParams({ params });
   assert.deepEqual(result.prompt[0].content[0], text);
   assert.equal(result.prompt[0].content[1].type, "text");
+  const metered = await inputMiddleware("auto", false).transformParams({
+    params,
+  });
+  assert.equal(metered.prompt[0].content[1].type, "text");
   assert.throws(() => inputMiddleware("unknown/paid"));
 });

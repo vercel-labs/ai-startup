@@ -420,12 +420,7 @@ export function planAdd(
       source.includes(
         'const sessionId = new URL(request.url).pathname.split("/")[4];',
       );
-    if (legacyChannel && entry.anchor === "agent-message-admission") {
-      const budget = "lib/agent/upload-budget.ts";
-      if (!existsSync(projectPath(root, budget)))
-        changes.create(budget, readFileSync(join(catalog.base.root, budget)));
-      continue;
-    }
+    if (legacyChannel && entry.anchor === "agent-message-admission") continue;
     if (!region && optional) {
       const routes =
         entry.anchor === "nav"

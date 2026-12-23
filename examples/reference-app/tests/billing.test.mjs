@@ -365,6 +365,35 @@ test("a finished call is charged what the provider reported, once", async () => 
   );
 });
 
+test("metered calls refuse files before reserving or calling the provider", async () => {
+  const meter = memoryMeter();
+  const { model, seen } = streamingModel();
+  const errors = [];
+  const result = streamText({
+    model: metered(model, meter),
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "file",
+            mediaType: "application/pdf",
+            data: new Uint8Array([37, 80, 68, 70]),
+          },
+        ],
+      },
+    ],
+    maxRetries: 0,
+    onError: ({ error }) => errors.push(error.message),
+  });
+  await result.consumeStream();
+  assert.deepEqual(errors, [
+    "Attachments are not supported in metered model calls.",
+  ]);
+  assert.equal(seen.length, 0);
+  assert.equal(meter.rows.size, 0);
+});
+
 test("a call stopped part way keeps the most it could cost", async () => {
   const meter = memoryMeter();
   const { model, seen } = streamingModel();

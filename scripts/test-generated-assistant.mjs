@@ -349,22 +349,9 @@ for (const mode of process.argv.slice(2).length
     }
     const composer = page.getByRole("textbox", { name: "Message" });
     await expect(composer).toBeEnabled({ timeout: 25_000 });
-    if (mode === "subscription") {
-      const pdf = Buffer.alloc(32 * 1024);
-      pdf.write("%PDF-1.7");
-      await page.locator('input[type="file"]').setInputFiles({
-        name: "sample.pdf",
-        mimeType: "application/pdf",
-        buffer: pdf,
-      });
-      await expect(
-        page.getByText(/attachments need more tokens/),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Send message" }),
-      ).toBeDisabled();
-      await page.getByRole("button", { name: "Remove sample.pdf" }).click();
-    }
+    const attachments = page.getByRole("button", { name: "Add attachments" });
+    if (mode === "subscription") await expect(attachments).toHaveCount(0);
+    else await expect(attachments).toBeEnabled();
     fault.nextIndexWrite = true;
     await composer.fill("Recover my first chat");
     await page.getByRole("button", { name: "Send message" }).click();

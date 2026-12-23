@@ -27,10 +27,16 @@ function decodeFile(mediaType: string, data: unknown) {
   return { type: mediaType, size: bytes.length };
 }
 
-export function chatInput(id: unknown, message: MessageContent) {
+export function chatInput(
+  id: unknown,
+  message: MessageContent,
+  allowsAttachments = true,
+) {
   const model = chatModel(id ?? "auto");
   if (!model) throw new HttpError(400, { code: "unknown_model" });
   if (typeof message === "string") return [];
+  if (!allowsAttachments && message.some((part) => part.type === "file"))
+    throw new HttpError(415, { code: "attachments_unavailable" });
   const files = message.flatMap((part) =>
     part.type === "file" ? [decodeFile(part.mediaType, part.data)] : [],
   );
@@ -38,7 +44,10 @@ export function chatInput(id: unknown, message: MessageContent) {
   return files;
 }
 
-export function inputMiddleware(id: string): LanguageModelMiddleware {
+export function inputMiddleware(
+  id: string,
+  allowsAttachments = true,
+): LanguageModelMiddleware {
   const model = chatModel(id);
   if (!model) throw new Error("Chat model is no longer enabled.");
   return {
@@ -49,7 +58,10 @@ export function inputMiddleware(id: string): LanguageModelMiddleware {
           (part) => {
             if (part.type === "text") return part;
             // A follow-up can switch to a model that cannot read earlier files.
-            if (!model.mediaTypes.includes(part.mediaType))
+            if (
+              !allowsAttachments ||
+              !model.mediaTypes.includes(part.mediaType)
+            )
               return {
                 type: "text",
                 text: `[Previous ${part.mediaType} omitted]`,

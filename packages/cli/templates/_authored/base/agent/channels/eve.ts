@@ -12,6 +12,7 @@ import { ownsSession, recordChat, touchChat } from "@/lib/agent/owner";
 import { scheduleRoute } from "@/lib/agent/schedule-route";
 import { getAuth } from "@/lib/auth";
 import { CONNECT_ISSUER } from "@/lib/auth/issuer";
+import { envSchema } from "@/lib/env";
 
 const sessions = new WeakMap<
   Request,
@@ -25,6 +26,9 @@ function requestSession(request: Request) {
   }
   return session;
 }
+
+const allowsAttachments = !Object.hasOwn(envSchema.shape, "STRIPE_SECRET_KEY");
+const channelUploadPolicy = allowsAttachments ? uploadPolicy : "disabled";
 
 const sessionPath = "/eve/v1/session";
 
@@ -142,11 +146,10 @@ function trackChat(route: HttpRouteDefinition): HttpRouteDefinition {
 
 const standard = eveChannel({
   auth: appSession,
-  uploadPolicy,
+  uploadPolicy: channelUploadPolicy,
   async onMessage({ eve }, message) {
     const auth = eve.caller;
-    const files = chatInput(auth?.attributes.chatModel, message);
-    void files;
+    chatInput(auth?.attributes.chatModel, message, allowsAttachments);
     // ai-startup:begin agent-message-admission
     // ai-startup:end agent-message-admission
     return { auth };
@@ -157,7 +160,7 @@ const standard = eveChannel({
 // task-input surface and no agent inspection. The framework's own health route
 // is replaced because an uptime probe must not be cached by a CDN.
 export default defineChannel<undefined, void, { address: string }>({
-  uploadPolicy,
+  uploadPolicy: channelUploadPolicy,
   async receive({ message, target, ...options }, { from }) {
     return from(target.address).send(message, options);
   },

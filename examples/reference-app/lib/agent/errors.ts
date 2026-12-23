@@ -28,8 +28,8 @@ export function requestFailure(error: unknown) {
   switch (error.code) {
     case "chat_index_failed":
       return "The assistant accepted your message, but chat history could not be saved. Recover this chat to open the original reply.";
-    case "attachment_budget":
-      return "These attachments need more tokens than you have left this month. Remove files or check Billing.";
+    case "attachments_unavailable":
+      return "Attachments are not available in this chat. Send your message as text.";
     case "plan_required":
       return "Choose a plan at /plans before using the assistant.";
     case "quota_exceeded":

@@ -523,22 +523,10 @@ STRIPE_WEBHOOK_SECRET: z.string().startsWith("whsec_"),`,
     {
       anchor: "agent-message-admission",
       kind: "append",
-      content: `if (auth) {
-  if (!eve.sessionId) {
-    const denial = await agentAdmission(auth.principalId);
-    if (denial) throw new ForbiddenError(denial);
-  }
-  if (files.length) {
-    const { remaining } = await readQuota(auth.principalId);
-    if (files.reduce((sum, file) => sum + file.size, 0) > attachmentByteLimit(remaining))
-      throw new HttpError(403, { code: "attachment_budget" });
-  }
+      content: `if (auth && !eve.sessionId) {
+  const denial = await agentAdmission(auth.principalId);
+  if (denial) throw new ForbiddenError(denial);
 }`,
-      imports: [
-        { from: "@/lib/billing/usage", named: ["readQuota"] },
-        { from: "@/lib/agent/upload-budget", named: ["attachmentByteLimit"] },
-        { from: "eve/channels/auth", named: ["HttpError"] },
-      ],
     },
     {
       anchor: "schedule-admission",

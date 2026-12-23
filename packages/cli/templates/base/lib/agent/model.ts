@@ -33,7 +33,10 @@ export function assistantModel(selection: ModelSelection) {
       // prompt sent through Gateway, including any fallback model.
       const id = session.auth.current?.attributes.chatModel ?? "auto";
       if (typeof id !== "string") throw new Error("Invalid chat model.");
-      const middleware = [inputMiddleware(id), discoveryMiddleware];
+      const middleware = [
+        inputMiddleware(id, !selection.meter),
+        discoveryMiddleware,
+      ];
       if (selection.meter) middleware.push(selection.meter(session));
       return {
         model: wrapLanguageModel({

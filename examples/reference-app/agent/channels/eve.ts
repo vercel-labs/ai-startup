@@ -4,16 +4,16 @@ import {
   POST,
   type HttpRouteDefinition,
 } from "eve/channels";
-import { type AuthFn, ForbiddenError, HttpError } from "eve/channels/auth";
+import { type AuthFn, ForbiddenError } from "eve/channels/auth";
 import { eveChannel } from "eve/channels/eve";
 import { chatInput } from "@/lib/agent/chat-input";
 import { uploadPolicy } from "@/lib/agent/chat-models";
 import { ownsSession, recordChat, touchChat } from "@/lib/agent/owner";
 import { scheduleRoute } from "@/lib/agent/schedule-route";
-import { attachmentByteLimit } from "@/lib/agent/upload-budget";
 import { getAuth } from "@/lib/auth";
 import { CONNECT_ISSUER } from "@/lib/auth/issuer";
-import { agentAdmission, readQuota } from "@/lib/billing/usage";
+import { envSchema } from "@/lib/env";
+import { agentAdmission } from "@/lib/billing/usage";
 
 const sessions = new WeakMap<
   Request,
@@ -27,6 +27,9 @@ function requestSession(request: Request) {
   }
   return session;
 }
+
+const allowsAttachments = !Object.hasOwn(envSchema.shape, "STRIPE_SECRET_KEY");
+const channelUploadPolicy = allowsAttachments ? uploadPolicy : "disabled";
 
 const sessionPath = "/eve/v1/session";
 
@@ -149,23 +152,13 @@ function trackChat(route: HttpRouteDefinition): HttpRouteDefinition {
 
 const standard = eveChannel({
   auth: appSession,
-  uploadPolicy,
+  uploadPolicy: channelUploadPolicy,
   async onMessage({ eve }, message) {
     const auth = eve.caller;
-    const files = chatInput(auth?.attributes.chatModel, message);
-    if (auth) {
-      if (!eve.sessionId) {
-        const denial = await agentAdmission(auth.principalId);
-        if (denial) throw new ForbiddenError(denial);
-      }
-      if (files.length) {
-        const { remaining } = await readQuota(auth.principalId);
-        if (
-          files.reduce((sum, file) => sum + file.size, 0) >
-          attachmentByteLimit(remaining)
-        )
-          throw new HttpError(403, { code: "attachment_budget" });
-      }
+    chatInput(auth?.attributes.chatModel, message, allowsAttachments);
+    if (auth && !eve.sessionId) {
+      const denial = await agentAdmission(auth.principalId);
+      if (denial) throw new ForbiddenError(denial);
     }
     return { auth };
   },
@@ -175,7 +168,7 @@ const standard = eveChannel({
 // task-input surface and no agent inspection. The framework's own health route
 // is replaced because an uptime probe must not be cached by a CDN.
 export default defineChannel<undefined, void, { address: string }>({
-  uploadPolicy,
+  uploadPolicy: channelUploadPolicy,
   async receive({ message, target, ...options }, { from }) {
     return from(target.address).send(message, options);
   },

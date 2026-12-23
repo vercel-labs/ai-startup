@@ -1,6 +1,5 @@
 import { parseChatConfig } from "./chat-config.ts";
 import modelConfig from "./chat-models.json" with { type: "json" };
-import { attachmentByteLimit } from "./upload-budget.ts";
 
 const formats = {
   image: ["image/jpeg", "image/png", "image/webp"],
@@ -53,7 +52,6 @@ export const defaultChatModel = chatModel(config.default) ?? chatModels[0];
 export function uploadProblem(
   files: readonly { type: string; size: number }[],
   model: typeof defaultChatModel,
-  remainingTokens?: number,
 ) {
   if (files.length > maxFiles) return "Attach up to four files per message.";
   if (files.some((file) => !model.mediaTypes.includes(file.type)))
@@ -61,9 +59,4 @@ export function uploadProblem(
   if (files.some((file) => file.size === 0)) return "Choose a nonempty file.";
   const size = files.reduce((sum, file) => sum + file.size, 0);
   if (size > maxUploadBytes) return "Keep attachments under 3 MiB in total.";
-  if (
-    remainingTokens !== undefined &&
-    size > attachmentByteLimit(remainingTokens)
-  )
-    return "These attachments need more tokens than you have left this month. Remove files or check Billing.";
 }

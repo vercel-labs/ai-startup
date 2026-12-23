@@ -103,7 +103,8 @@ Supply a server-only `AI_GATEWAY_API_KEY` or valid linked-project
 `/dashboard/agent`, which renders `components/agent-chat.tsx`, built from the vendored
 AI Elements components. The sidebar lists recent chats by last activity. Each
 chat has a URL. The sidebar loads history in pages, and reopening a chat reuses
-its recent transcript when available. Model
+its recent transcript when available. Internal workspaces can attach photos and
+PDFs; subscription chats accept text only. Model
 calls incur usage charges. No automatic clone, `eve init`, Sandbox provisioning, or
 extra service is required for basic chat.
 

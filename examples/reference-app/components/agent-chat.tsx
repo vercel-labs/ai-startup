@@ -24,7 +24,6 @@ import {
   useRef,
   useState,
 } from "react";
-import useSWR from "swr";
 import { AgentTranscript, drawn } from "@/components/agent-transcript";
 import {
   PromptInput,
@@ -275,7 +274,6 @@ const recentSnapshots = new Map<
 >();
 const snapshotKey = (account: string, id: string) =>
   JSON.stringify([account, id]);
-const quotaPath = "/api/billing/quota";
 
 export function AgentChat(props: AgentChatProps) {
   const [revision, setRevision] = useState(0);
@@ -346,26 +344,12 @@ function ChatSession({
   });
   const [model, setModel] = useState(defaultChatModel);
   const [files, setFiles] = useState<File[]>([]);
-  const {
-    data: quota,
-    isLoading: checkingBudget,
-    mutate: refreshQuota,
-  } = useSWR<{ remaining: number }>(
-    billing && files.length ? quotaPath : null,
-    async (url: string) => {
-      const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok)
-        throw new Error("Could not check the attachment budget.");
-      return response.json();
-    },
-    { shouldRetryOnError: false },
-  );
   const [fileError, setFileError] = useState("");
   const [reading, setReading] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const fileDragDepth = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
-  const fileProblem = uploadProblem(files, model, quota?.remaining);
+  const fileProblem = uploadProblem(files, model);
   const modelOptions = { headers: { "x-chat-model": model.id } };
   const [draft, setDraft] = useState(initialDraft);
   const [scheduleMode, setScheduleMode] = useState(scheduling);
@@ -429,12 +413,9 @@ function ChatSession({
     !awaitingAuth &&
     !awaitingInput &&
     (agent.status !== "idle" || activeTurn(agent.view) !== undefined);
+  const acceptsAttachments = !billing && model.mediaTypes.length > 0;
   const canAttach =
-    model.mediaTypes.length > 0 &&
-    !busy &&
-    !reading &&
-    !awaitingInput &&
-    !pendingFirst;
+    acceptsAttachments && !busy && !reading && !awaitingInput && !pendingFirst;
   const attachmentChoices = [
     {
       label: "Add photos",
@@ -456,7 +437,7 @@ function ChatSession({
         [...files, ...incoming].map((file) => [fileKey(file), file]),
       ).values(),
     );
-    const problem = uploadProblem(next, model, quota?.remaining);
+    const problem = uploadProblem(next, model);
     setFileError(problem ?? "");
     if (!problem) setFiles(next);
   }
@@ -493,7 +474,7 @@ function ChatSession({
       awaitingInput ||
       submitting.current ||
       (pendingFirst && !pending) ||
-      (attachments.length && (fileProblem || checkingBudget))
+      (attachments.length && (billing || fileProblem))
     )
       return;
     submitting.current = true;
@@ -565,8 +546,6 @@ function ChatSession({
         (pending || !ClientError.is(error) || error.status >= 500)
       )
         setPendingFirst({ operation, message, modelId });
-      if (ClientError.is(error) && error.code === "attachment_budget")
-        void refreshQuota();
     } finally {
       if (pending) setRecovering(false);
       submitting.current = false;
@@ -759,7 +738,7 @@ function ChatSession({
           required={!files.length}
         />
         <PromptInputFooter className="px-2 pt-1">
-          {model.mediaTypes.length > 0 && (
+          {acceptsAttachments && (
             <>
               <input
                 ref={picker}
@@ -897,7 +876,6 @@ function ChatSession({
               (!busy &&
                 (awaitingInput ||
                   Boolean(pendingFirst) ||
-                  (files.length > 0 && checkingBudget) ||
                   Boolean(fileProblem) ||
                   (!draft.trim() && !files.length)))
             }
