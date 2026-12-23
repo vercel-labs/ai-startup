@@ -4,20 +4,25 @@ import {
   defaultConnectionIds,
 } from "../catalog/connections.ts";
 import { type EveItem, eveCatalog } from "../catalog/eve.ts";
+import type { CreateStage } from "./layout.ts";
 import { spinner, warn } from "./output.ts";
 import { integrationPreviews } from "./previews.ts";
 import { multiselect } from "./prompt.ts";
 
-export async function pickIntegrations(existing?: {
-  connections: string[];
-  eve: string[];
-}) {
+export async function pickIntegrations(
+  existing?: { connections: string[]; eve: string[] },
+  flow?: readonly CreateStage[],
+) {
   const stage = existing ? undefined : "Integrations";
   const more = "view-more";
+  const back = "back";
   let picks = existing ? [] : [...defaultConnectionIds];
+  let additions: string[] = [];
+  let catalog: EveItem[] | undefined;
   while (true) {
     const ids = await multiselect<string>({
       stage,
+      flow,
       message: "Assistant integrations",
       initialValues: picks,
       options: [
@@ -47,22 +52,29 @@ export async function pickIntegrations(existing?: {
       ],
     });
     picks = ids.filter((id) => id !== more);
-    if (!ids.includes(more)) return { connections: picks, eve: [] };
-    const loading = spinner("Loading the Eve registry", true);
-    let catalog: EveItem[];
-    try {
-      catalog = await eveCatalog();
-    } catch (error) {
-      loading.stop("Eve registry unavailable", "failure");
-      warn(String(error), "Keep your current picks or try View more again.");
-      continue;
-    }
-    loading.stop("Loaded Eve registry");
     const services = [...(existing?.connections ?? []), ...picks];
+    additions = additions.filter(
+      (id) => !services.some((service) => id === `connection/${service}`),
+    );
+    if (!ids.includes(more)) return { connections: picks, eve: additions };
+    if (!catalog) {
+      const loading = spinner("Loading the Eve registry", true);
+      try {
+        catalog = await eveCatalog();
+      } catch (error) {
+        loading.stop("Eve registry unavailable", "failure");
+        warn(String(error), "Keep your current picks or try View more again.");
+        continue;
+      }
+      loading.stop("Loaded Eve registry");
+    }
     const eve = await multiselect({
       stage,
+      flow,
       message: "Eve connections, channels and extensions",
       searchable: true,
+      backValue: back,
+      initialValues: additions,
       maxVisible: 8,
       options: catalog.map((item) => ({
         value: item.id,
@@ -81,6 +93,7 @@ export async function pickIntegrations(existing?: {
             : undefined,
       })),
     });
-    return { connections: picks, eve };
+    additions = eve.filter((id) => id !== back);
+    if (!eve.includes(back)) return { connections: picks, eve: additions };
   }
 }

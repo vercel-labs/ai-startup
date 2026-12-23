@@ -47,20 +47,30 @@ export function formatRows(rows: readonly Row[], size: number): string[] {
   });
 }
 
-export function masthead(size: number, stage?: CreateStage) {
+export function masthead(
+  size: number,
+  stage?: CreateStage,
+  flow: readonly CreateStage[] = stages,
+) {
   const brand = bold(unicodeEnabled ? "▲ ai-startup" : "ai-startup");
   if (!stage) return brand;
-  const index = stages.indexOf(stage);
-  const count = `${index + 1}/${stages.length}`;
-  const segments = stages
+  const index = flow.indexOf(stage);
+  const count = `${index + 1}/${flow.length}`;
+  const segments = flow
     .map((_, i) =>
       i <= index ? (unicodeEnabled ? "━━━" : "===") : S.connect.repeat(3),
     )
     .join(" ");
-  const meter = size >= 44 ? `${segments}   ${count}` : count;
   const section = `${brand}  /  ${stage}`;
+  const compact = `${brand} / ${stage}`;
+  const full = `${segments}   ${count}`;
+  const meter = width(section) + width(full) + 2 <= size ? full : count;
   return align(
-    width(section) + width(meter) + 2 <= size ? section : brand,
+    width(section) + width(meter) + 2 <= size
+      ? section
+      : width(compact) + width(meter) + 2 <= size
+        ? compact
+        : stage,
     meter,
     size,
   );
@@ -72,6 +82,7 @@ export function surface(lines: string[]) {
 }
 
 export interface ProjectReview {
+  flow?: readonly CreateStage[];
   mode?: "internal" | "subscription";
   install?: boolean;
   git?: boolean;
@@ -90,7 +101,11 @@ export function reviewRows(
   size: number,
   view: "summary" | "details" | "preview",
 ) {
-  const rows = [masthead(size, "Review"), S.connect.repeat(size), ""];
+  const rows = [
+    masthead(size, "Review", plan.flow),
+    S.connect.repeat(size),
+    "",
+  ];
   if (view !== "details") {
     rows.push(
       ...wrapPlain(plan.name, size).map(bold),

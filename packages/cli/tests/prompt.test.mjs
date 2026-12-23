@@ -342,6 +342,36 @@ test("long paths scroll within the input without changing the submitted value", 
   assert.equal(value, path);
 });
 
+test("a long integration description leaves the focused option and controls visible", async () => {
+  const { drawn, value } = await drive(
+    () =>
+      multiselect({
+        stage: "Integrations",
+        flow: ["Integrations", "Review"],
+        message: "Assistant integrations",
+        options: [
+          { value: "github", label: "GitHub" },
+          {
+            value: "more",
+            label: "View more…",
+            action: true,
+            hint: "A long registry description. ".repeat(18),
+          },
+        ],
+        initialValues: ["github"],
+      }),
+    ["down", "enter"],
+    38,
+    9,
+  );
+  const focused = frames(drawn).at(-1);
+  assert.ok(focused.length < 9);
+  assert.match(focused.join("\n"), /Integrations +1\/2/);
+  assert.match(focused.join("\n"), /[❯>] .*View more/);
+  assert.match(focused.join("\n"), /Enter open/);
+  assert.deepEqual(value, ["github", "more"]);
+});
+
 test("setup actions support horizontal arrows and label previews without suggesting execution", async () => {
   const { drawn, value } = await drive(
     () =>
@@ -423,9 +453,29 @@ test("review details stay scrollable on a small terminal", async () => {
     assert.ok(frame.length < 16);
     assert.ok(frame.every((line) => width(line) <= 40));
     assert.ok(frame.some((line) => line.includes("Create project")));
+    assert.match(frame.join("\n"), /Review/);
   }
   assert.match(all.at(-2).join("\n"), /demo-connector/);
   assert.doesNotMatch(all.at(-1).join("\n"), /demo-connector/);
+});
+
+test("Escape clears a registry filter before returning with the current picks", async () => {
+  const { drawn, value } = await drive(
+    () =>
+      multiselect({
+        message: "Eve registry",
+        searchable: true,
+        backValue: "back",
+        options: [
+          { value: "channel/slack", label: "Slack" },
+          { value: "connection/notion", label: "Notion" },
+        ],
+      }),
+    ["slack", "space", "\u001b", "\u001b"],
+  );
+  assert.match(drawn, /Esc clear/);
+  assert.match(drawn, /Esc back/);
+  assert.deepEqual(value, ["channel/slack", "back"]);
 });
 
 test("the Git prompt defaults to Yes, shows completed work and leaves no history", async () => {

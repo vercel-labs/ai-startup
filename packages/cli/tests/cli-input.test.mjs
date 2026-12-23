@@ -1849,6 +1849,18 @@ test("add updates only the original pnpm defaults when a feature needs dependenc
   assert.equal(readFileSync(file, "utf8"), custom);
 });
 
+test("the create wizard counts only the steps it asks for", () => {
+  const cwd = workspace();
+  const run = terminalCli(cwd, bin);
+  const preview = run(["\r"], "demo", "--mode", "internal", "--dry-run");
+  const plain = stripVTControlCharacters(preview.output);
+  assert.equal(preview.status, 0, plain);
+  assert.match(plain, /Integrations[^\n]*1\/2/);
+  assert.match(plain, /Review[^\n]*2\/2/);
+  assert.doesNotMatch(plain, /What are you building\?|Project directory|3\/4/);
+  assert.ok(!existsSync(join(cwd, "demo")));
+});
+
 test("workspace preset stays invite-only and supports adding apps and private pages", () => {
   const root = workspace();
   const args = [
